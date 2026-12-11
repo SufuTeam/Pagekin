@@ -47,6 +47,7 @@ function isProjectScopedChannel(channel: string): boolean {
     || channel === 'project:update-config'
     || channel === 'project:delete'
     || channel === 'project:overview-current'
+    || channel === 'project:statistics-current'
 }
 
 /** finalization-client 另走定稿通道，不经此处。 */

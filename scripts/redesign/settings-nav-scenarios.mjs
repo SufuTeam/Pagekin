@@ -5,7 +5,7 @@ import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
 import { crushedText, resize } from './visual-scenarios.mjs'
 
-const PAGE_IDS = ['llm', 'embedding', 'appearance', 'stage-models', 'proxy', 'prompts', 'skills', 'backup', 'about']
+const PAGE_IDS = ['llm', 'acp', 'mcp', 'embedding', 'appearance', 'stage-models', 'proxy', 'prompts', 'skills', 'backup', 'about']
 const WIDE_VIEWPORTS = [[1440, 900], [1280, 800], [1024, 768]]
 const NARROW_VIEWPORTS = [[820, 640], [683, 512]]
 const COLLAPSE_BELOW = 680
@@ -33,7 +33,7 @@ export const SETTINGS_NAV_SCENARIOS = {
     await stage.openSettings(page)
     const groups = await stage.settingsGroups(page)
     const names = groups.flatMap(group => group.pages)
-    assert.equal(names.length, PAGE_IDS.length, '设置页共九页')
+    assert.equal(names.length, PAGE_IDS.length, '可导航设置页数一致')
     const measured = {}
     const failures = []
 

@@ -17,6 +17,7 @@ export interface StageWork {
 }
 
 interface StageState {
+  statisticsOpen: boolean
   sheet: StageSheet | null
   focus: boolean
   palette: StagePalette | null
@@ -37,6 +38,7 @@ export interface MergeChoices {
 }
 
 export const useStageStore = create<StageState>()(() => ({
+  statisticsOpen: false,
   sheet: null,
   focus: false,
   palette: null,

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useImperativeHandle, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react'
 import { Button, type InkButtonSize } from './Button'
 import { useAnchoredLayer } from './use-anchored-layer'
 
@@ -16,7 +16,12 @@ export interface MenuGroupSpec {
   items: readonly MenuItemSpec[]
 }
 
+export interface ContextMenuHandle {
+  openAt(x: number, y: number, returnFocus: HTMLElement | null): void
+}
+
 interface MenuProps {
+  contextRef?: Ref<ContextMenuHandle>
   label: string
   icon?: ReactNode
   trigger?: { content: ReactNode; className?: string; size?: InkButtonSize }
@@ -27,9 +32,16 @@ interface MenuProps {
 const enabledItems = (menu: HTMLElement | null) =>
   Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])
 
-export function Menu({ label, icon, trigger, groups, align = 'start' }: MenuProps) {
-  const { open, layerId, anchorRef, triggerRef, layerRef: menuRef, renderLayer, show, toggle, close } = useAnchoredLayer(align)
+export function Menu({ label, icon, trigger, groups, align = 'start', contextRef }: MenuProps) {
+  const { open, layerId, anchorRef, triggerRef, layerRef: menuRef, renderLayer, show, showAt, toggle, close } = useAnchoredLayer(align)
   const focusFirstOnOpen = useRef(false)
+  useImperativeHandle(contextRef, () => ({
+    openAt(x, y, returnFocus) {
+      focusFirstOnOpen.current = true
+      showAt({ x, y, returnFocus })
+      if (open) enabledItems(menuRef.current)[0]?.focus()
+    },
+  }), [open, showAt, menuRef])
 
   const items = () => enabledItems(menuRef.current)
 

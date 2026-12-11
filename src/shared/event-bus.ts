@@ -1,6 +1,7 @@
 import type { ProjectSessionContext } from './ipc-channels'
 
 export type GlobalEventType =
+  | 'BOOK_COVER_CHANGED'
   | 'REFRESH_RESOURCE'
   | 'WORKFLOW_COMPLETE'
   | 'WORKFLOW_ERROR'
@@ -15,8 +16,9 @@ export type GlobalEventType =
   | 'SYSTEM_NOTICE'
 
 export interface EventPayloadMap {
+  'BOOK_COVER_CHANGED': { projectId: string; projectPath: string; cover: string | null }
   'REFRESH_RESOURCE': {
-    resources: Array<'fileTree' | 'characterCards' | 'drafts' | 'blueprints' | 'all'>
+    resources: Array<'fileTree' | 'characterCards' | 'drafts' | 'blueprints' | 'architecture' | 'all'>
     projectPath: string
     projectSession: ProjectSessionContext
   }

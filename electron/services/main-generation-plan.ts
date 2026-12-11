@@ -220,16 +220,23 @@ export function assertSemanticGenerationTask(task: GenerationTask): void {
 const TOTAL_LIABILITY_UPPER_BOUND_TOKENS = 1_048_576
 
 function resolvePhysicalLiability(model: ModelProfile, creativeStrategy: CreativeStrategy, stage: GenerationReasoningStage) {
-  const endpoint = new URL(model.baseUrl)
-  const official = endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.port
-  const host = official ? endpoint.hostname : ''
+  let endpoint: URL | null = null
+  if (model.protocol !== 'acp') {
+    try {
+      endpoint = new URL(model.baseUrl)
+    } catch {
+      endpoint = null
+    }
+  }
+  const official = endpoint !== null && endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.port
+  const host = official && endpoint ? endpoint.hostname : ''
   const openai = host === 'api.openai.com' && model.protocol === 'openai'
   const deepseek = host === 'api.deepseek.com' && model.protocol === 'openai'
   const gemini = host === 'generativelanguage.googleapis.com' && model.protocol === 'gemini'
   const siliconV4 = ['api.siliconflow.cn', 'api.siliconflow.com'].includes(host) && model.protocol === 'openai'
     && /^(?:Pro\/)?deepseek-ai\/DeepSeek-V4(?:-Flash|-Pro)?(?:-\d{4})?$/iu.test(model.modelName)
   const siliconQwen = host === 'api.siliconflow.cn' && model.protocol === 'openai'
-    && endpoint.pathname.replace(/\/+$/u, '') === '/v1' && !endpoint.search && !endpoint.hash
+    && endpoint !== null && endpoint.pathname.replace(/\/+$/u, '') === '/v1' && !endpoint.search && !endpoint.hash
     && model.modelName === 'Qwen/Qwen3.8-27B'
   const capability = resolveGenerationCapabilityConstraints(model)
   const { modelContextWindowTokens: modelContext, modelMaxOutputTokens: modelOutput } = capability

@@ -3,6 +3,8 @@ import type { MessageKey } from './en-US'
 import { APP_BRAND } from '../../shared/brand'
 
 export const jaJP = {
+  'error.oneDriveFolderUnavailable': '選択した OneDrive フォルダーにアクセスできません。OneDrive の起動状態を確認するか、同期フォルダーを選び直してください。',
+  'error.oneDriveCopyFailed': 'OneDrive フォルダーにアーカイブを保存できませんでした。空き容量と書き込み権限を確認してから、もう一度お試しください。',
   'app.windowTitle': APP_BRAND.enName,
   'error.knowledgeBaseNativeUnavailable': 'Windows のネイティブコンポーネントを読み込めなかったため、ナレッジベースを使用できません。再インストールするか、完全なリリースパッケージをダウンロードしてください。',
   'error.legacyVectorMigrationBlocked': '続行する前に、旧形式のナレッジベースのデータを修復する必要があります。プロジェクト内の vectors.json を修正してから、もう一度お試しください。',
@@ -399,7 +401,7 @@ export const jaJP = {
   'error.rerankTestRequestFailed': 'リランクサービスに接続できません。base_url とネットワークを確認してください。',
   'error.rerankTestHttpError': 'リランクサービスがリクエストを拒否しました。API キーとモデル名を確認してください。',
   'error.rerankTestInvalidResponse': 'サービスの応答がリランク結果ではありません。このモデルがリランクに対応しているか確認してください。',
-  'error.connectionTestEmbeddingUnsupported': 'Anthropic プロトコルには埋め込み用のエンドポイントがないため、埋め込みの接続はテストできません。OpenAI 互換または Gemini プロトコルの埋め込みモデルを使ってください。',
+  'error.connectionTestEmbeddingUnsupported': '{protocol} プロトコルには埋め込み用のエンドポイントがないため、埋め込みの接続はテストできません。OpenAI 互換または Gemini プロトコルの埋め込みモデルを使ってください。',
   'error.connectionTestEmbeddingHttp': '検索モデルへのリクエストが失敗しました（HTTP {status}）。Base URL、ゲートウェイ、API キーを確認してください。',
   'error.connectionTestOllamaNativeUrl': 'これは Ollama のネイティブの /api アドレスです。Base URL を {baseUrl} に変えてください。',
   'error.modelRequestHttp': 'モデルへのリクエストが失敗しました（HTTP {status}）。Base URL、API キー、モデル名を確認してください。',
@@ -426,6 +428,11 @@ export const jaJP = {
   'error.modelSettingsFileDamaged': 'モデルの設定ファイルが破損しているため、上書きを避けるために何も保存しませんでした。ユーザー設定ディレクトリにある破損した設定ファイルを修復するか移動してから、もう一度お試しください。',
   'error.stageModelUnavailable': 'そのモデルは削除されたか、執筆に使えなくなったため、この段階は現在のモデルのままです。「工程別モデル」で別のモデルを選んでください。',
   'error.stageModelRequestInvalid': 'リクエストが有効でなかったため、段階の設定は保存されませんでした。設定を開き直して、選び直してください。',
+  'error.acpConfigInvalid': 'ACP の起動設定が無効です。有効な起動コマンドを入力し、引数・作業ディレクトリ・環境変数の形式を確認してください。',
+  'error.acpCommandNotFound': 'ACP の起動コマンドが見つかりません。対応する CLI（agy、codex-acp、claude-agent-acp、または npx など）がインストールされているか確認するか、実行ファイルのフルパスを入力してください。',
+  'error.acpCommandNotFoundNamed': 'ACP コマンド「{command}」が見つかりません。CLI をインストールするか、実行ファイルのフルパスを指定してください。',
+  'error.acpAuthRequired': 'ローカルの ACP エージェントが未ログインか、認証に失敗しました。ターミナルで各プラットフォームにログイン（codex、claude、または agy acp --login など）するか、環境変数を設定してからもう一度お試しください。',
+  'error.acpProcessFailed': 'ACP エージェントプロセスの起動または通信に失敗しました。起動コマンド、引数、ローカル CLI の状態を確認してからもう一度お試しください。',
   'error.defaultModelRollbackFailed': 'モデルは削除されず、デフォルトのモデル設定を元に戻せませんでした。ユーザー設定ディレクトリに書き込めることを確認してから、設定でデフォルトのモデルを選び直してください。',
   'error.modelEndpointInvalid': 'モデルの Base URL が無効です。設定で修正してから、もう一度お試しください。',
   'error.mcpConfigInvalid': 'MCP の設定ファイルが破損しているか読み取れないため、サーバーは読み込まれませんでした。ユーザー設定ディレクトリにある MCP の設定を確認してください。',

@@ -7,6 +7,10 @@ import { Menu } from '../../ui/Menu'
 
 function providerName(model: ModelProfile): string {
   const preset = BUILTIN_PRESETS.find(candidate => candidate.provider === model.provider)
+  if (model.provider === 'custom' && model.protocol === 'acp') {
+    const command = model.acpConfig?.command?.trim()
+    return command ? `ACP (${command})` : 'ACP'
+  }
   return preset?.displayName ?? model.provider
 }
 

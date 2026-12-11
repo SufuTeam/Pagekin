@@ -98,6 +98,55 @@ afterEach(async () => {
 })
 
 describe('ProjectBackupPanel', () => {
+  const syncRoot = 'D:/OneDrive'
+  const older = { id: 'first', title: '雨城', createdAt: '2026-11-15T01:00:00Z' }
+  const newer = { id: 'second', title: '雨城', createdAt: '2026-11-16T01:00:00Z' }
+
+  it('backs up the current session to the selected OneDrive and selects the new version', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'onedrive:view') return { root: null, available: false, versions: [] }
+      if (channel === 'onedrive:choose-folder') return { root: syncRoot, available: true, versions: [older] }
+      if (channel === 'onedrive:export') return { success: true, receipt: {}, version: newer }
+      return { success: true, binding: null, account: null }
+    })
+    await renderPanel()
+    expect(button('备份到 OneDrive').disabled).toBe(true)
+    await act(async () => button('选择同步文件夹').click())
+    await act(async () => button('备份到 OneDrive').click())
+    expect(invoke).toHaveBeenCalledWith('onedrive:export', { root: syncRoot, projectSession: SESSION, suggestedName: '第一部小说', exportId: expect.any(String) })
+    const select = container.querySelector<HTMLSelectElement>('#onedrive-version')!
+    expect([...select.options].map(option => option.value)).toEqual(['second', 'first'])
+    expect(select.value).toBe('second')
+    expect(container.textContent).toContain('备份已保存到同步文件夹')
+  })
+
+  it('restores an older OneDrive version from the bookshelf and respects cancellation of the destination picker', async () => {
+    useProjectStore.setState({ currentProject: null })
+    let cancel = true
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'onedrive:view') return { root: syncRoot, available: true, versions: [newer, older] }
+      if (channel === 'onedrive:select-version') return { grantId: 'archive-grant', displayName: 'book.ainovel' }
+      if (channel === 'dialog:select-project-restore-target') return cancel ? null : { grantId: 'target-grant' }
+      if (channel === 'project:archive-restore') return { success: true, receipt: { targetProjectRoot: 'D:/雨城-恢复副本' } }
+      throw new Error(channel)
+    })
+    await renderPanel()
+    expect(button('备份到 OneDrive').disabled).toBe(true)
+    await act(async () => {
+      const select = container.querySelector<HTMLSelectElement>('#onedrive-version')!
+      select.value = 'first'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => button('从 OneDrive 恢复副本').click())
+    expect(invoke.mock.calls.some(([channel]) => channel === 'project:archive-restore')).toBe(false)
+    cancel = false
+    await act(async () => button('从 OneDrive 恢复副本').click())
+    expect(invoke).toHaveBeenCalledWith('onedrive:select-version', syncRoot, older.id)
+    expect(invoke).toHaveBeenCalledWith('dialog:select-project-restore-target', '雨城-恢复副本')
+    expect(invoke).toHaveBeenCalledWith('project:archive-restore', { archiveGrantId: 'archive-grant', targetGrantId: 'target-grant' })
+    expect(container.textContent).toContain('D:/雨城-恢复副本')
+  })
+
   const receipt = { targetProjectId: 'internal-copy-id', targetProjectRoot: 'C:\\novels\\copy' }
   const restoreLabels = {
     'zh-CN': ['从本地存档恢复副本', '刷新云端世代', '恢复所选云端世代为副本'],

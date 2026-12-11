@@ -8,7 +8,7 @@ function source(file: string): string {
 
 describe('model settings contract', () => {
   it('keeps the user-facing field vocabulary in the model form', () => {
-    const settingsModal = source('src/components/settings/ModelForm.tsx') + source('src/components/settings/ModelNameField.tsx')
+    const settingsModal = source('src/components/settings/ModelForm.tsx') + source('src/components/settings/ModelNameField.tsx') + source('src/components/settings/ModelParameterSliders.tsx')
 
     for (const field of [
       ['model（模型名称）', 'model'],
@@ -20,7 +20,7 @@ describe('model settings contract', () => {
     }
 
     expect(settingsModal).toContain("text('高级设置', 'Advanced settings'")
-    expect(settingsModal).toContain("text('温度', 'Temperature'")
+    expect(settingsModal).toContain("text('写作创意（温度）', 'Creativity (temperature)'")
     expect(settingsModal).toContain("text('最大输出 Tokens', 'Max output tokens'")
     expect(settingsModal).toContain("text('恢复默认值', 'Restore defaults'")
   })

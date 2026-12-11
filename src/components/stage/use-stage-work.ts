@@ -97,6 +97,7 @@ export function useStageWorkRefresh(): void {
     const offPlanningRecovery = globalEventBus.on('PLANNING_RECOVERY_CHANGED', ({ projectSession }) => {
       if (isProjectSessionCurrent(projectSession)) schedule.current()
     })
+
     return () => {
       offArch()
       offResource()

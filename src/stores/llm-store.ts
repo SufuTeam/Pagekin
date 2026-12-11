@@ -5,6 +5,7 @@ import { alertError } from '../components/ui/AlertDialog'
 import { authorError, caughtFailure, failureText, resultFailure, titledFallback } from '../i18n/app-errors'
 import { note, type Failure } from '../shared/failure'
 import { currentInterfaceLocale, useLocaleStore } from './locale-store'
+import type { AcpPlatformDetection } from '../shared/acp-config'
 import type {
   LocalContextWindowRequest,
   ModelDiscoveryResult,
@@ -33,6 +34,7 @@ interface LLMState {
   testConnection: (model: ModelProfile) => Promise<{ success: boolean; failure?: Failure }>
   discoverModels: (request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>
   discoverLocalContextWindow: (request: LocalContextWindowRequest) => Promise<number | null>
+  detectAcpPlatforms: () => Promise<AcpPlatformDetection[]>
 }
 
 const modelSettingsSaveFailed = note('模型设置没能保存，请再试一次。', 'The model settings were not saved. Try again.', 'モデル設定を保存できませんでした。もう一度お試しください。')
@@ -186,4 +188,5 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
 
   discoverModels: async (request) => ipc.invoke('llm:discover-models', request),
   discoverLocalContextWindow: async (request) => ipc.invoke('llm:discover-local-context-window', request),
+  detectAcpPlatforms: async () => ipc.isElectron ? ipc.invoke('llm:detect-acp-platforms') : [],
 }))

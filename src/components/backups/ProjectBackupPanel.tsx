@@ -11,7 +11,7 @@ import type {
 } from '../../shared/cloud-backup'
 import type { DamagedReviewCycle } from '../../shared/damaged-review-cycle'
 import { codeOf, type Failure } from '../../shared/failure'
-import type { PortableExportPhase } from '../../shared/ipc-channels'
+import type { ExternalFileGrant, PortableExportPhase } from '../../shared/ipc-channels'
 import { projectSessionContextFromProject } from '../../shared/project-session-context'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
@@ -20,6 +20,7 @@ import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { Label } from '../ui/Label'
 import { SETTINGS_FIELD } from '../settings/settings-field'
+import OneDriveBackupSection from './OneDriveBackupSection'
 
 type Notice = { kind: 'error' | 'success' | 'info'; text: string } | null
 
@@ -77,6 +78,7 @@ function ProjectBackupPanelSession({
   const [disclosureConfirmed, setDisclosureConfirmed] = useState(false)
   const [loadingView, setLoadingView] = useState(Boolean(projectSession))
   const [busy, setBusy] = useState(false)
+  const [oneDriveActive, setOneDriveActive] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null)
   const [activeOperationId, setActiveOperationId] = useState<string | null>(null)
@@ -129,8 +131,9 @@ function ProjectBackupPanelSession({
     return () => { active = false }
   }, [sessionKey])
 
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<void>, oneDrive = false) => {
     setBusy(true)
+    setOneDriveActive(oneDrive)
     setNotice(null)
     try {
       await action()
@@ -143,22 +146,65 @@ function ProjectBackupPanelSession({
 
   const copyName = text('恢复副本', 'Restored copy', '復元したコピー')
 
-  const restoreLocal = () => run(async () => {
-    const archive = await ipc.invoke('dialog:select-project-archive')
-    if (!archive) return
-    const target = await ipc.invoke('dialog:select-project-restore-target', project ? `${project.name}-${copyName}` : copyName)
+  const restoreCopy = async (archive: ExternalFileGrant, title?: string) => {
+    const target = await ipc.invoke('dialog:select-project-restore-target', title ? `${title}-${copyName}` : copyName)
     if (!target) return
     const result = await ipc.invoke('project:archive-restore', { archiveGrantId: archive.grantId, targetGrantId: target.grantId })
     if (!result.success) return fail(failureReason('restore', result))
     setNotice({ kind: 'success', text: text(`已恢复新副本：${result.receipt.targetProjectRoot}`, `Restored copy: ${result.receipt.targetProjectRoot}`, `新しいコピーとして復元しました：${result.receipt.targetProjectRoot}`) })
+  }
+
+  const restoreLocal = () => run(async () => {
+    const archive = await ipc.invoke('dialog:select-project-archive')
+    if (archive) await restoreCopy(archive, project?.name)
   })
+
+  const trackExport = async <T,>(action: (id: string) => Promise<T>) => {
+    setExportProgress({ phase: 'snapshot', round: 1 })
+    const exportId = randomUUID()
+    const stop = ipc.on('portable-export:progress', ({ exportId: from, phase, round }) => {
+      if (from === exportId) setExportProgress(current => current && progressStep({ phase, round }) <= progressStep(current) ? current : { phase, round })
+    })
+    try {
+      return await action(exportId)
+    } finally {
+      stop()
+      setExportProgress(null)
+    }
+  }
+
+  const progress = exportProgress && <div role="status" className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+    <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden />
+    {{
+      snapshot: text('正在读取作品…', 'Reading your book…', '作品を読み込んでいます…'),
+      check: text('正在检查资料…', 'Checking your book…', '作品をチェックしています…'),
+      tidy: text('正在整理…', 'Tidying up…', '整理しています…'),
+      package: text('正在打包存档…', 'Packing the archive…', 'アーカイブにまとめています…'),
+    }[exportProgress.phase]}
+  </div>
+  const noticeElement = notice && <p role={notice.kind === 'error' ? 'alert' : 'status'} className="break-words text-sm" style={{ color: notice.kind === 'error' ? 'var(--color-error-text)' : notice.kind === 'success' ? 'var(--color-success-text)' : 'var(--color-text-secondary)' }}>{notice.text}</p>
+  const oneDrive = <OneDriveBackupSection
+    busy={busy} canBackup={Boolean(projectSession)} run={action => run(action, true)} restore={restoreCopy}
+    feedback={oneDriveActive && <>{progress}{noticeElement}</>}
+    backup={async root => {
+      if (!project || !projectSession) return null
+      const result = await trackExport(exportId => ipc.invoke('onedrive:export', { root, suggestedName: project.name, projectSession, exportId }))
+      if (!result.success) {
+        fail(failureReason('export', result, result.damagedReviewCycle))
+        return null
+      }
+      setNotice({ kind: 'success', text: withOmitted(text('备份已保存到同步文件夹。可在 OneDrive 中查看上传进度。', 'Backup saved to the sync folder. Check OneDrive for upload progress.', '同期フォルダーに保存しました。アップロードの進行状況は OneDrive で確認できます。'), result.receipt.omittedReviewCycles) })
+      return result.version
+    }}
+  />
 
   if (!project) {
     return <div className="space-y-3" data-testid="project-backup-panel">
-      <p className="text-sm text-[var(--ink)]">{text('请先打开一个项目，再导出存档或配置云备份。', 'Open a project before exporting an archive or configuring cloud backup.', 'アーカイブのエクスポートやクラウドバックアップの設定を行うには、先にプロジェクトを開いてください。')}</p>
+      <p className="text-sm text-[var(--ink)]">{text('打开作品即可备份。已有备份也可以直接在这里恢复。', 'Open a book to back it up. You can restore an existing backup here at any time.', '作品を開くとバックアップできます。保存済みのバックアップはここからいつでも復元できます。')}</p>
       <p className="text-xs text-[var(--ink-3)]">{text('恢复操作始终创建新副本，不会替换当前项目。', 'Restore always creates a new copy and never replaces the current project.', '復元すると必ず新しいコピーが作成され、現在のプロジェクトが置き換えられることはありません。')}</p>
       <Button type="button" variant="secondary" size="sm" onClick={() => void restoreLocal()} disabled={busy}><Download size={14} />{text('从本地存档恢复副本', 'Restore a copy from local archive', 'ローカルアーカイブからコピーを復元')}</Button>
-      {notice && <p role={notice.kind === 'error' ? 'alert' : 'status'} className="text-sm">{notice.text}</p>}
+      {!oneDriveActive && noticeElement}
+      {oneDrive}
     </div>
   }
 
@@ -169,13 +215,7 @@ function ProjectBackupPanelSession({
   const exportLocal = () => run(async () => {
     const target = await ipc.invoke('dialog:select-project-archive-export', project.name)
     if (!target) return
-    setExportProgress({ phase: 'snapshot', round: 1 })
-    const exportId = crypto.randomUUID()
-    const stopListening = ipc.on('portable-export:progress', ({ exportId: from, phase, round }) => {
-      if (from === exportId) setExportProgress(current => current && progressStep({ phase, round }) <= progressStep(current) ? current : { phase, round })
-    })
-    const result = await ipc.invoke('project:archive-export', { targetArchiveGrantId: target.grantId, projectSession, exportId })
-      .finally(() => { stopListening(); setExportProgress(null) })
+    const result = await trackExport(exportId => ipc.invoke('project:archive-export', { targetArchiveGrantId: target.grantId, projectSession, exportId }))
     if (!result.success) return fail(failureReason('export', result, result.damagedReviewCycle))
     setNotice({ kind: 'success', text: withOmitted(text(`本地存档已导出：${result.receipt.targetSha256}`, `Local archive exported: ${result.receipt.targetSha256}`, `ローカルアーカイブをエクスポートしました：${result.receipt.targetSha256}`), result.receipt.omittedReviewCycles) })
   })
@@ -327,16 +367,10 @@ function ProjectBackupPanelSession({
         <Button variant="primary" size="sm" type="button" onClick={() => void exportLocal()} disabled={busy}><Upload size={14} />{text('导出本地存档', 'Export local archive', 'ローカルアーカイブをエクスポート')}</Button>
         <Button type="button" variant="secondary" size="sm" onClick={() => void restoreLocal()} disabled={busy}><Download size={14} />{text('从本地存档恢复副本', 'Restore a copy from local archive', 'ローカルアーカイブからコピーを復元')}</Button>
       </div>
-      {exportProgress && <div role="status" className="flex items-center gap-2 text-xs text-[var(--ink-3)]">
-        <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden />
-        {{
-          snapshot: text('正在读取作品…', 'Reading your book…', '作品を読み込んでいます…'),
-          check: text('正在检查资料…', 'Checking your book…', '作品をチェックしています…'),
-          tidy: text('正在整理…', 'Tidying up…', '整理しています…'),
-          package: text('正在打包存档…', 'Packing the archive…', 'アーカイブにまとめています…'),
-        }[exportProgress.phase]}
-      </div>}
+      {!oneDriveActive && progress}
     </section>
+
+    {oneDrive}
 
     <section className="space-y-3 rounded-lg border border-[var(--rule)] p-4">
       <h3 className="flex items-center gap-2 text-sm font-semibold"><Cloud size={16} />WebDAV</h3>
@@ -392,6 +426,6 @@ function ProjectBackupPanelSession({
       </div>
     </section>
 
-    {notice && <p role={notice.kind === 'error' ? 'alert' : 'status'} className="text-sm" style={{ color: notice.kind === 'error' ? 'var(--danger)' : notice.kind === 'success' ? 'var(--ok)' : 'var(--ink-2)' }}>{notice.text}</p>}
+    {!oneDriveActive && noticeElement}
   </div>
 }

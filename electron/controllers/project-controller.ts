@@ -38,6 +38,7 @@ import { verifyCanonicalProjectData } from '../services/project-data-locator'
 import { normalizeProjectPrompts } from '../services/prompt-file-normalization'
 import type { LedgerAdmission } from '../repositories/generation-ledger-admission'
 import { projectPeekService } from '../services/project-peek'
+import { readBookCover, writeBookCover } from '../services/book-cover'
 import { probeProjectSqlite } from '../services/sqlite-project-migration'
 import { mainText } from '../i18n'
 import { registeredErrorCode } from '../../src/i18n/app-errors'
@@ -360,6 +361,17 @@ function restoreProjectRollbackBoundary(
 
 function loadRecentProjects(): RecentProject[] {
   return readJsonFile<RecentProject[]>(RECENT_PROJECTS_PATH, [])
+}
+
+function bookCoverRoot(projectPath: string, projectId: string): string {
+  const current = projectAccess.captureCurrentSession()
+  const knownPath = current?.projectId === projectId && sameProjectPathKey(current.rootPath, projectPath)
+    ? current.rootPath
+    : loadRecentProjects().find(book => sameProjectPathKey(book.path, projectPath) && (!book.projectId || book.projectId === projectId))?.path
+  if (!knownPath) throw new Error('PROJECT_SESSION_STALE')
+  const project = projectAccess.probeExistingProject(knownPath)
+  if (project.kind !== 'manifest' || project.storageFormat !== 'canonical' || project.projectId !== projectId) throw new Error('PROJECT_SESSION_STALE')
+  return project.rootPath
 }
 
 export function registerRecentProject(project: RecentProject): void {
@@ -927,21 +939,34 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     })
   })
 
-  handle('project:peek-overview', async (_event, capabilityId: string) => {
+  handle('project:peek-overview', async (_event, capabilityId: string, detail?: 'statistics') => {
     if (!recentPreviewCapabilities.has(capabilityId)) return { state: 'unavailable' as const }
-    return projectPeekService.peek(capabilityId)
+    return projectPeekService.peek(capabilityId, detail === 'statistics')
   })
 
-  handle('project:overview-current', async (_event, context?: ProjectSessionContext) => {
+  handle('project:read-book-cover', async (_event, projectPath: string, projectId: string) => {
+    return readBookCover(bookCoverRoot(projectPath, projectId))
+  })
+
+  handle('project:set-book-cover', async (_event, projectPath: string, projectId: string, cover: string | null) => {
+    const root = bookCoverRoot(projectPath, projectId)
+    await writeBookCover(root, cover, () => {
+      if (bookCoverRoot(projectPath, projectId) !== root) throw new Error('PROJECT_SESSION_STALE')
+    })
+  })
+
+  const currentOverview = (context: ProjectSessionContext | undefined, includeActivity = false) => {
     try {
       const active = projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
       const database = getProjectDb()
       if (!database) return { state: 'unavailable' as const }
-      return projectPeekService.readCurrent(active.projectId, database)
+      return projectPeekService.readCurrent(active.projectId, database, includeActivity)
     } catch {
       return { state: 'unavailable' as const }
     }
-  })
+  }
+  handle('project:overview-current', async (_event, context?: ProjectSessionContext) => currentOverview(context))
+  handle('project:statistics-current', async (_event, context?: ProjectSessionContext) => currentOverview(context, true))
 
   handle('project:recent-remove', async (_event, projectPath: string) => {
     try {

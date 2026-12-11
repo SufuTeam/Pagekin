@@ -191,12 +191,12 @@ export default function StageLibrary() {
         {!waiting && <section className="stage-shelf" aria-labelledby="stage-shelf-title">
           <div className="stage-shelf-head">
             <h2 id="stage-shelf-title" className="stage-shelf-title">{text('书架', 'Shelf', '本棚')}</h2>
-            <span className="stage-shelf-hint">{text('点封面查看概览，不会打开作品', 'Select a cover to preview; nothing is opened', '表紙を選ぶと、作品を開かずに概要を確認できます。')}</span>
+            <span className="stage-shelf-hint">{text('单击封面预览，右键管理作品', 'Click a cover to preview, right-click for options', '表紙をクリックしてプレビュー、右クリックで作品メニュー')}</span>
           </div>
           <ul className="stage-shelf-grid" aria-label={text('最近的作品', 'Recent books', '最近の作品')}>
             {books.map(book => (
               <ShelfBook
-                key={book.id}
+                key={JSON.stringify([book.path, book.projectId])}
                 book={book}
                 selected={selectedBook ? book.id === selectedBook.id : book.current}
                 kicker={book.current ? config?.genre || text('当前作品', 'Current', '現在の作品') : undefined}

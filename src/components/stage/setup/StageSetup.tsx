@@ -30,6 +30,7 @@ import { commandLabel } from '../shortcut-keys'
 import { useModelMissing } from '../use-model-missing'
 import { ONE_MISSING_HINT, POV_OPTIONS, REQUIRED_NAMES, SHEET_FIELDS, STRUCTURE_OPTIONS, type SheetField } from './setup-fields'
 import { pluralEn } from '../../../shared/plural-en'
+import { useBookCover } from '../library/use-book-cover'
 
 type Form = ReturnType<typeof useNovelConfigForm>
 type SheetMark = 'empty' | 'ai-filled' | 'ai-expanded' | null
@@ -49,6 +50,19 @@ function authorPlace(): string {
 export default function StageSetup({ projectKey }: { projectKey: string }) {
   const currentProject = useProjectStore(s => s.currentProject)
   return <SetupSession key={novelConfigSessionKey(currentProject, projectKey)} projectKey={projectKey} />
+}
+
+function SetupCover({ projectPath, projectId }: { projectPath: string; projectId: string }) {
+  const actions = useBookCover(projectPath, projectId)
+  const text = useLocaleStore(s => s.text)
+  return (
+    <div className="stage-setup-cover" role="group" aria-label={text('作品封面', 'Book cover', '作品の表紙')}>
+      {actions.input}
+      {actions.cover && <img src={actions.cover} alt={text('当前封面', 'Current cover', '現在の表紙')} />}
+      <Button variant="secondary" size="sm" disabled={actions.disabled} onClick={actions.choose}>{actions.chooseLabel}</Button>
+      {actions.cover && <Button variant="text" size="sm" disabled={actions.disabled} onClick={actions.reset}>{actions.resetLabel}</Button>}
+    </div>
+  )
 }
 
 function NumberInput({ id, value, fallback, min, max, label, onChange }: {
@@ -185,6 +199,7 @@ function SetupSession({ projectKey }: { projectKey: string }) {
   const interfaceLocale = useLocaleStore(activeInterfaceLocale)
   const form = useNovelConfigForm(projectKey)
   const aiSources = useProjectStore(s => s.currentProject?.aiSources)
+  const projectId = useProjectStore(s => s.currentProject?.id)
   const modelMissing = useModelMissing('planning')
   const filling = useWorkflowStore(s => s.activeRuns.some(run => run.type === 'config_generation' && sameProjectPathKey(run.projectPath, projectKey)))
   const [expandFields, setExpandFields] = useState<string[] | null>(null)
@@ -273,6 +288,7 @@ function SetupSession({ projectKey }: { projectKey: string }) {
               'Genre, length, target readers and the core outline are required. Leave the rest blank and let AI fill it in from the outline; you can change anything later.',
               'ジャンル、分量、想定読者、コアアウトラインは必須です。他の項目は空欄でもよく、コアアウトラインをもとにAIで補い、後からいつでも変更できます。',
             )}</p>
+            {projectId && <SetupCover projectId={projectId} projectPath={projectKey} />}
           </header>
 
           {modelMissing && <ModelMissingNotice />}

@@ -346,6 +346,27 @@ describe('retrieval model connection test', () => {
     }
   })
 
+  it('refuses an ACP-protocol retrieval model without sending any request', async () => {
+    mocks.locale = 'en-US'
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const result = await connectionHandler()({}, {
+        ...retrievalModel,
+        provider: 'acp-antigravity',
+        protocol: 'acp',
+        baseUrl: 'acp://antigravity',
+        acpConfig: { command: 'agy', args: ['acp'] },
+      }) as { success: boolean; error: string }
+      expect(result.success).toBe(false)
+      expect(result.error).toContain('ACP')
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(mocks.generate).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('keeps the suggested OpenAI-compatible Ollama address', async () => {
     mocks.locale = 'en-US'
     const result = await connectionHandler()({}, { ...retrievalModel, baseUrl: 'http://localhost:11434/api' }) as { success: boolean; error: string }
@@ -437,6 +458,7 @@ describe('connection test timeout', () => {
     ['127.0.0.1', { baseUrl: 'http://127.0.0.1:8080/v1' }],
     ['[::1]', { baseUrl: 'http://[::1]:11434/v1' }],
     ['the Ollama provider', { provider: 'ollama', baseUrl: 'http://gpu-box.lan:11434/v1' }],
+    ['an ACP provider', { provider: 'acp-codex', protocol: 'acp', baseUrl: 'acp://codex', acpConfig: { command: 'codex-acp', args: [] } }],
   ] as const)('gives %s 120 seconds before cancelling the probe', async (_label, endpoint) => {
     mocks.locale = 'zh-CN'
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

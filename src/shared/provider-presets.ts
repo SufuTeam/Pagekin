@@ -1,5 +1,6 @@
 import type { VerifiedReasoningMapping } from './reasoning-types'
 import { isReasoningMapping, reasoningAdapterFitsProtocol } from './reasoning-types'
+import { ACP_PLATFORM_PRESETS, isAcpProtocol, isAcpProvider } from './acp-config'
 
 export interface ModelPreset {
   name: string
@@ -439,6 +440,30 @@ export function createProviderCatalog(): ProviderPreset[] {
     embeddingModels: ['nomic-embed-text', 'mxbai-embed-large', 'bge-m3'],
   },
   {
+    provider: 'acp-codex',
+    displayName: ACP_PLATFORM_PRESETS['acp-codex'].displayName,
+    baseUrl: ACP_PLATFORM_PRESETS['acp-codex'].baseUrl,
+    protocol: 'acp',
+    models: [],
+    embeddingModels: [],
+  },
+  {
+    provider: 'acp-claude',
+    displayName: ACP_PLATFORM_PRESETS['acp-claude'].displayName,
+    baseUrl: ACP_PLATFORM_PRESETS['acp-claude'].baseUrl,
+    protocol: 'acp',
+    models: [],
+    embeddingModels: [],
+  },
+  {
+    provider: 'acp-antigravity',
+    displayName: ACP_PLATFORM_PRESETS['acp-antigravity'].displayName,
+    baseUrl: ACP_PLATFORM_PRESETS['acp-antigravity'].baseUrl,
+    protocol: 'acp',
+    models: [],
+    embeddingModels: [],
+  },
+  {
     provider: 'custom',
     displayName: '自定义',
     baseUrl: '',
@@ -464,8 +489,8 @@ export function isLocalModelEndpoint({ provider, baseUrl }: { provider: string, 
   return provider === 'ollama' || LOCAL_HOSTNAMES.has(parseHttpEndpoint(baseUrl)?.hostname ?? '')
 }
 
-export function hasRequiredApiKey(model: { provider: string, baseUrl: string, apiKey: string }): boolean {
-  return Boolean(model.apiKey.trim()) || isLocalModelEndpoint(model)
+export function hasRequiredApiKey(model: { provider: string, protocol?: string, baseUrl: string, apiKey: string }): boolean {
+  return Boolean(model.apiKey.trim()) || isLocalModelEndpoint(model) || isAcpProtocol(model.protocol) || isAcpProvider(model.provider)
 }
 
 function normalizedOfficialBaseUrl(value: unknown): string | null {

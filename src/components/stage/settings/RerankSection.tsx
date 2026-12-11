@@ -54,6 +54,7 @@ export default function RerankSection() {
                 saving={section.saving}
                 purposeOptions={RERANK_PURPOSES}
                 presets={BUILTIN_PRESETS}
+                mode="api"
               />
             )
             : (

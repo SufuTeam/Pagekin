@@ -1,5 +1,5 @@
 import type { LocalizedText } from '../../i18n/core'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useProjectStore } from '../../stores/project-store'
 import { useLayoutStore } from '../../stores/layout-store'
 import { useLocaleStore } from '../../stores/locale-store'
@@ -27,6 +27,7 @@ import { CHAPTER_PHASE_TEXT, CHAPTER_RUNNING_TEXT, RESOURCE_NAMES, STAGE_NAMES, 
 import { refreshStageWork, useLandingPage, useStageView, useStageWorkRefresh, type StageView } from './use-stage-work'
 import { useStageShortcuts } from './use-stage-shortcuts'
 
+const UsageDialog = lazy(() => import('./usage/UsageDialog'))
 const backToLibrary = () => leaveSettingsThen(() => useLayoutStore.getState().setSidebarView('home'))
 const newBook = () => leaveSettingsThen(() => useLayoutStore.getState().openNewProject())
 const importNovel = () => leaveSettingsThen(() => useLayoutStore.getState().openImportNovel())
@@ -54,6 +55,7 @@ export default function StageShell({ theme }: { theme: Theme }) {
   const library = !hasProject || home
   const focus = useStageStore(s => s.focus) && !library
   const palette = useStageStore(s => s.palette)
+  const statisticsOpen = useStageStore(s => s.statisticsOpen)
   const activeName = useEditorStore(s => {
     const tab = s.tabs.find(candidate => candidate.id === s.activeTabId)
     return tab ? stageTabName(tab, text) : undefined
@@ -133,6 +135,7 @@ export default function StageShell({ theme }: { theme: Theme }) {
         paletteItem('action', { id: 'backup', label: text('项目备份', 'Project backup', 'プロジェクトのバックアップ'), run: () => navigate({ kind: 'settings', section: 'backup' }) }),
       ] : []),
       ...(hasProject && !library ? [paletteItem('action', { id: 'focus', label: text('沉浸写作', 'Focus mode', '集中モード'), run: toggleFocus })] : []),
+      paletteItem('action', { id: 'statistics', label: text('使用统计', 'Usage statistics', '利用統計'), run: () => useStageStore.setState({ statisticsOpen: true }) }),
       paletteItem('action', { id: 'settings', label: text('设置', 'Settings', '設定'), run: () => navigate({ kind: 'settings', section: 'llm' }) }),
     ]
     return [...go, ...chapters, ...references, ...actions, ...(library ? books : [])]
@@ -179,6 +182,7 @@ export default function StageShell({ theme }: { theme: Theme }) {
         <StageWorkspace library={library} focus={focus} />
       </div>
       <StagePalette mode={palette} items={paletteItems} container={root} onClose={() => useStageStore.setState({ palette: null })} />
+      {statisticsOpen && <Suspense fallback={null}><UsageDialog library={library} onClose={() => useStageStore.setState({ statisticsOpen: false })} /></Suspense>}
       <ClearProjectDataDialog open={clearFor !== null && clearFor === work} onClose={() => setClearFor(null)} onCleared={() => refreshStageWork(text)} />
       <NewWorkDialog />
       {!library && trash && <TrashDialog key={work} open={trashFor !== null && trashFor === work} onOpenChange={open => setTrashFor(open ? work : null)} trash={trash} />}

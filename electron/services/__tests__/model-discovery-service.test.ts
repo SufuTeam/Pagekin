@@ -47,6 +47,17 @@ afterEach(async () => {
 
 describe('ModelDiscoveryService', () => {
   it.each([
+    ['openai', { data: [{ id: 'a', created: 1_735_689_600 }, { id: 'b', created: 0 }] }],
+    ['anthropic', { data: [{ id: 'a', created_at: '2025-01-01T00:00:00Z' }, { id: 'b', created_at: 'invalid' }] }],
+    ['gemini', { models: [{ name: 'models/a', createTime: '2025-01-01T00:00:00Z' }, { name: 'models/b' }] }],
+  ] as const)('normalizes optional %s model dates for sorting', async (protocol, payload) => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => payload })
+    const result = await new ModelDiscoveryService({ fetchImpl }).discoverModels(profile({ protocol, baseUrl: 'https://gateway.test' }))
+    if (!result.success) throw new Error(result.reason)
+    expect(result.models.map(item => item.createdAt)).toEqual([Date.UTC(2025, 0, 1), undefined])
+  })
+
+  it.each([
     ['gemini', 'https://generativelanguage.googleapis.com', { models: [{ name: 'models/gemini-next', displayName: 'Next', inputTokenLimit: 1_048_576, outputTokenLimit: 65_536, supportedGenerationMethods: ['generateContent'] }] }, 'gemini-next', 1_048_576],
     ['anthropic', 'https://api.anthropic.com', { data: [{ id: 'claude-next', display_name: 'Next', max_input_tokens: 200_000 }] }, 'claude-next', 200_000],
     ['openai', 'https://example.test/v1', { data: [{ id: 'gateway-next', context_window: 128_000 }] }, 'gateway-next', 128_000],
@@ -711,5 +722,68 @@ describe('ModelDiscoveryService', () => {
     expect(result).toEqual({ success: false, reason: 'invalid_response' })
     expect(requestCount).toBe(0)
     expect(JSON.stringify(result)).not.toContain(credential)
+  })
+
+  describe('ACP 协议模型发现', () => {
+    it('发现 ACP 代理返回的模型，并拒绝向量与重排用途', async () => {
+      const discoverAcpModels = vi.fn(async () => [
+        { id: 'gemini-3-pro', name: 'Gemini 3 Pro', value: 'gemini-3-pro' },
+        { id: 'gemini-3-flash', name: 'Gemini 3 Flash', value: 'gemini-3-flash' },
+      ])
+      const service = new ModelDiscoveryService({ discoverAcpModels })
+
+      const generation = await service.discoverModels(profile({
+        provider: 'acp-antigravity',
+        protocol: 'acp',
+        baseUrl: 'acp://antigravity',
+        apiKey: '',
+        acpConfig: { command: 'agy', args: ['acp'] },
+      }))
+      expect(generation).toEqual({
+        success: true,
+        models: [
+          { id: 'gemini-3-pro', name: 'Gemini 3 Pro', value: 'gemini-3-pro' },
+          { id: 'gemini-3-flash', name: 'Gemini 3 Flash', value: 'gemini-3-flash' },
+        ],
+      })
+
+      const embedding = await service.discoverModels(profile({
+        provider: 'acp-codex',
+        protocol: 'acp',
+        baseUrl: 'acp://codex',
+        apiKey: '',
+        purposes: ['embedding'],
+        acpConfig: { command: 'codex-acp', args: [] },
+      }))
+      expect(embedding).toEqual({ success: false, reason: 'no_suitable_models' })
+    })
+
+    it('将缺失命令和鉴权失败映射为对应的发现错误码', async () => {
+      const missingService = new ModelDiscoveryService({
+        discoverAcpModels: vi.fn(async () => {
+          throw Object.assign(new Error('LLM_ACP_COMMAND_NOT_FOUND'), { code: 'LLM_ACP_COMMAND_NOT_FOUND' })
+        }),
+      })
+      await expect(missingService.discoverModels(profile({
+        provider: 'acp-claude',
+        protocol: 'acp',
+        baseUrl: 'acp://claude',
+        apiKey: '',
+        acpConfig: { command: 'claude-agent-acp', args: [] },
+      }))).resolves.toEqual({ success: false, reason: 'acp_command_not_found' })
+
+      const authService = new ModelDiscoveryService({
+        discoverAcpModels: vi.fn(async () => {
+          throw Object.assign(new Error('LLM_ACP_AUTH_REQUIRED'), { code: 'LLM_ACP_AUTH_REQUIRED' })
+        }),
+      })
+      await expect(authService.discoverModels(profile({
+        provider: 'acp-codex',
+        protocol: 'acp',
+        baseUrl: 'acp://codex',
+        apiKey: '',
+        acpConfig: { command: 'codex-acp', args: [] },
+      }))).resolves.toEqual({ success: false, reason: 'auth' })
+    })
   })
 })

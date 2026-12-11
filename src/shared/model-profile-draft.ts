@@ -1,6 +1,16 @@
 import { DEFAULT_EMBEDDING_OPTIONS } from './embedding-options'
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from './generation-owner-contract'
 import type { ModelProfile } from './ipc-channels'
+import {
+  ACP_DEFAULT_MODEL_NAME,
+  acpConfigIdentity,
+  acpDefaultContextWindow,
+  canonicalAcpBaseUrl,
+  defaultAcpConfigForProvider,
+  getAcpPlatformPreset,
+  isAcpProtocol,
+  type AcpPlatformId,
+} from './acp-config'
 import { createProviderCatalog, isLocalModelEndpoint, resolveModelProfileBudgetCapabilities, resolveModelProfileCapabilities, resolveModelProfileReasoningMapping } from './provider-presets'
 
 export const DEFAULT_GENERATION_OUTPUT_TOKENS = 65_536
@@ -26,8 +36,17 @@ export const MODEL_VALUE_SOURCE_LABELS: Record<ContextWindowSource, readonly [st
 
 const LOCAL_DEFAULT_CONTEXT_WINDOW_TOKENS = 4_096
 
-export function sameModelIdentity(a: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>, b: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>): boolean {
-  return a.provider === b.provider && a.protocol === b.protocol && a.baseUrl === b.baseUrl && a.modelName === b.modelName
+export function sameModelIdentity(
+  a: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName' | 'acpConfig'>,
+  b: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName' | 'acpConfig'>,
+): boolean {
+  if (a.provider !== b.provider || a.protocol !== b.protocol || a.baseUrl !== b.baseUrl || a.modelName !== b.modelName) {
+    return false
+  }
+  if (isAcpProtocol(a.protocol)) {
+    return acpConfigIdentity(a.acpConfig, a.provider) === acpConfigIdentity(b.acpConfig, b.provider)
+  }
+  return true
 }
 
 export function resolveContextWindow(model: ModelProfile): ResolvedContextWindow {
@@ -41,6 +60,7 @@ export function resolveContextWindow(model: ModelProfile): ResolvedContextWindow
   if (learned && sameModelIdentity(learned, model)) return { tokens: learned.tokens, source: 'learned' }
   if (stored !== null) return { tokens: stored, source: storedSource }
   if (preset !== null) return { tokens: preset, source: 'preset' }
+  if (isAcpProtocol(model.protocol)) return { tokens: acpDefaultContextWindow(model.provider), source: 'default' }
   return { tokens: isLocalModelEndpoint(model) ? LOCAL_DEFAULT_CONTEXT_WINDOW_TOKENS : DEFAULT_CONTEXT_WINDOW_TOKENS, source: 'default' }
 }
 
@@ -51,8 +71,18 @@ export function contextWindowOutputCap(window: ResolvedContextWindow): number {
 export function withLearnedContextWindow(model: ModelProfile, tokens: number): ModelProfile {
   const current = resolveContextWindow(model)
   if (current.source === 'manual' || current.source !== 'default' && tokens >= current.tokens) return model
-  const { provider, protocol, baseUrl, modelName } = model
-  return { ...model, learnedContextWindow: { tokens, provider, protocol, baseUrl, modelName } }
+  const { provider, protocol, baseUrl, modelName, acpConfig } = model
+  return {
+    ...model,
+    learnedContextWindow: {
+      tokens,
+      provider,
+      protocol,
+      baseUrl,
+      modelName,
+      ...(isAcpProtocol(protocol) && acpConfig ? { acpConfig } : {}),
+    },
+  }
 }
 
 export function clearContextWindowOverride(model: ModelProfile, discoveredTokens?: number): ModelProfile {
@@ -65,10 +95,13 @@ export function clearContextWindowOverride(model: ModelProfile, discoveredTokens
 }
 
 export function applyModelProfileSelection(model: ModelProfile,
-  selection: Partial<Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'>>,
+  selection: Partial<Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName' | 'acpConfig'>>,
   declared?: Partial<NonNullable<ModelProfile['capabilities']>>): ModelProfile {
   const next = { ...model, ...selection }
-  const sameIdentity = next.modelName === model.modelName && next.baseUrl === model.baseUrl && next.protocol === model.protocol
+  const sameAcp = !isAcpProtocol(next.protocol) && !isAcpProtocol(model.protocol)
+    || (isAcpProtocol(next.protocol) && isAcpProtocol(model.protocol)
+      && acpConfigIdentity(next.acpConfig, next.provider) === acpConfigIdentity(model.acpConfig, model.provider))
+  const sameIdentity = next.modelName === model.modelName && next.baseUrl === model.baseUrl && next.protocol === model.protocol && sameAcp
   if (!declared && sameIdentity) return next
   const capacity = resolveModelProfileBudgetCapabilities(next)
   const features = resolveModelProfileCapabilities(next)
@@ -128,4 +161,30 @@ export function createModelProfileDraft({
     purposes: [...purposes],
     ...(isEmbedding ? { embeddingOptions: { ...DEFAULT_EMBEDDING_OPTIONS } } : {}),
   }
+}
+
+export interface CreateAcpProfileDraftOptions {
+  id: string
+  provider: AcpPlatformId | 'custom'
+}
+
+export function createAcpProfileDraft({
+  id,
+  provider,
+}: CreateAcpProfileDraftOptions): ModelProfile {
+  const preset = getAcpPlatformPreset(provider)
+  const base: ModelProfile = {
+    id,
+    name: preset?.displayName ?? '',
+    provider,
+    protocol: 'acp',
+    modelName: ACP_DEFAULT_MODEL_NAME,
+    apiKey: '',
+    baseUrl: canonicalAcpBaseUrl(provider),
+    acpConfig: defaultAcpConfigForProvider(provider),
+    temperature: 0.7,
+    maxTokens: DEFAULT_GENERATION_OUTPUT_TOKENS,
+    purposes: ['generation', 'refinement', 'summary'],
+  }
+  return applyModelProfileSelection(base, {})
 }

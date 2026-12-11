@@ -74,10 +74,10 @@ describe('reasoning policy settings', () => {
     expect(markup).toContain('流畅起草')
     expect(markup).toContain('一致性优先')
     expect(markup).toContain('深度规划')
-    expect(markup).toContain('模型推理覆盖')
+    expect(markup).toContain('思考强度')
     expect(markup).toContain('最高 → 高')
     expect(markup).toContain('已限制')
-    expect(markup).toContain('关闭')
+    expect(markup).not.toContain('value="off"')
     expect(markup).toContain('低')
     expect(markup).toContain('中')
     expect(markup).toContain('高')
@@ -91,7 +91,7 @@ describe('reasoning policy settings', () => {
       <ReasoningPolicySettings model={grok} onModelChange={() => {}} />,
     )
 
-    expect(markup).toContain('>Off<')
+    expect(markup).not.toContain('>Off<')
     expect(markup).toContain('>Low<')
     expect(markup).toContain('>Medium<')
     expect(markup).toContain('>High<')

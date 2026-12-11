@@ -1,6 +1,8 @@
 import { CANONICAL_PROJECT_DIRECTORY } from '../../shared/project-format'
 import { APP_BRAND } from '../../shared/brand'
 export const enUS = {
+  'error.oneDriveFolderUnavailable': 'The selected OneDrive folder is unavailable. Check that OneDrive is running or select your sync folder again.',
+  'error.oneDriveCopyFailed': 'The archive could not be saved to OneDrive. Check free space and folder permissions, then try again.',
   'app.windowTitle': APP_BRAND.enName,
   'error.knowledgeBaseNativeUnavailable': 'The knowledge base is unavailable because its Windows native component could not be loaded. Reinstall or download the complete release package.',
   'error.legacyVectorMigrationBlocked': 'Legacy knowledge-base data must be repaired before continuing. Fix vectors.json in the project, then try again.',
@@ -397,7 +399,7 @@ export const enUS = {
   'error.rerankTestRequestFailed': 'Could not reach the reranking service. Check the base_url and your network.',
   'error.rerankTestHttpError': 'The reranking service refused the request. Check the API key and model name.',
   'error.rerankTestInvalidResponse': 'The service did not return reranking results. Check that this model supports reranking.',
-  'error.connectionTestEmbeddingUnsupported': 'The Anthropic protocol has no embedding endpoint, so the embedding connection cannot be tested. Use an OpenAI-compatible or Gemini embedding model.',
+  'error.connectionTestEmbeddingUnsupported': 'The {protocol} protocol has no embedding endpoint, so the embedding connection cannot be tested. Use an OpenAI-compatible or Gemini embedding model.',
   'error.connectionTestEmbeddingHttp': 'Retrieval model request failed (HTTP {status}). Check the Base URL, gateway, and API key.',
   'error.connectionTestOllamaNativeUrl': 'This is Ollama’s native /api address. Change the Base URL to {baseUrl}.',
   'error.modelRequestHttp': 'Model request failed (HTTP {status}). Check the Base URL, API key, and model name.',
@@ -424,6 +426,11 @@ export const enUS = {
   'error.modelSettingsFileDamaged': 'The model settings file is damaged, so nothing was saved to avoid overwriting it. Repair or move the damaged settings file in your user configuration directory, then try again.',
   'error.stageModelUnavailable': 'That model was deleted or is no longer available for writing, so the stage keeps its current model. Choose another model in Models by stage.',
   'error.stageModelRequestInvalid': 'The stage setting was not saved because the request was not valid. Reopen Settings and choose again.',
+  'error.acpConfigInvalid': 'The ACP configuration is invalid. Enter a valid launch command and check its arguments, working directory, and environment variables.',
+  'error.acpCommandNotFound': 'The ACP launch command could not be found. Install the required CLI (such as agy, codex-acp, claude-agent-acp, or npx) or enter the full executable path.',
+  'error.acpCommandNotFoundNamed': 'Could not find the ACP command “{command}”. Install the CLI or enter its full executable path.',
+  'error.acpAuthRequired': 'The local ACP agent is not signed in or authentication failed. Sign in from your terminal (for example codex, claude, or agy acp --login) or configure the required environment variables, then try again.',
+  'error.acpProcessFailed': 'The ACP agent process failed to start or communicate. Check the launch command, arguments, and local CLI status, then try again.',
   'error.defaultModelRollbackFailed': 'The model was not deleted, and the default model settings could not be restored. Check that your user configuration directory is writable, then choose the default models again in Settings.',
   'error.modelEndpointInvalid': 'The model’s Base URL is invalid. Correct it in Settings, then try again.',
   'error.mcpConfigInvalid': 'The MCP configuration file is damaged or unreadable, so no servers were loaded. Check the MCP configuration in your user configuration directory.',

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { registerIPCHandlers } from './ipc-handlers'
 import { registerMCPHandlers } from './mcp/mcp-ipc-bridge'
+import { mcpManager } from './mcp/mcp-manager'
 import { mainT } from './i18n'
 import { registerUpdateController } from './controllers/update-controller'
 import { createElectronUpdaterBackend } from './services/electron-updater-adapter'
@@ -46,6 +47,7 @@ import { APP_BRAND, APP_ID } from '../src/shared/brand'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { applySavedNetworkProxy } from './network-proxy'
+import { shutdownAllAcpProcesses } from './llm/acp-client'
 
 if (process.platform === 'win32') {
   app.commandLine.appendSwitch('disable-gpu-sandbox')
@@ -186,6 +188,12 @@ async function runPackagedOfficialHomepageSmoke(token: string) {
     registerController: options => registerOfficialHomepageController(options),
   })
 }
+
+// 应用退出前清理仍在运行的 ACP 与 MCP 子进程，避免残留后台进程
+app.on('before-quit', () => {
+  shutdownAllAcpProcesses()
+  void mcpManager.disconnectAll()
+})
 
 app.on('window-all-closed', () => {
   if (!applicationInstanceAccepted) return

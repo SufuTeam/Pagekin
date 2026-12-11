@@ -137,6 +137,43 @@ function ready<T extends { state: string }>(overview: T): asserts overview is T 
 }
 
 describe('ProjectPeekService source-zero-write overview', () => {
+  it('reads book activity in a closed-book snapshot and a live session without exporting manuscript text', async () => {
+    const f = fixture({ journalMode: 'wal' })
+    addChapter(f.database, 1, { draft: true })
+    addChapter(f.database, 2, { finalized: true })
+    f.database.exec(`INSERT INTO drafts_all (chapter_number, version, status, source, content_id, word_count)
+      SELECT 1, 2, 'revised', 'revise', content_id, 21 FROM drafts WHERE chapter_number=1`)
+    const record = f.database.prepare(`INSERT INTO llm_calls (model_id, model_name, success, error_message, total_tokens, created_at)
+      VALUES ('profile', 'Writing model', ?, ?, ?, ?)`)
+    const localLate = new Date(2024, 2, 10, 23, 59).toISOString()
+    const localEarly = new Date(2024, 2, 11, 0, 1).toISOString()
+    record.run(1, '', 120, localLate)
+    record.run(1, '', 0, localLate)
+    record.run(0, 'cancelled', null, localEarly)
+    record.run(0, 'PRIVATE_ERROR_DETAIL', null, localEarly)
+    const service = new ProjectPeekService({ scratchRoot: f.scratch, worker })
+    const before = sourceState(f.databasePath)
+    const saved = await service.peek(service.issueCapability(f.root)!.capabilityId, true)
+    expect(sourceState(f.databasePath)).toEqual(before)
+    const changes = f.database.prepare('SELECT total_changes()').pluck().get()
+    const live = service.readCurrent(f.projectId, f.database, true)
+    ready(saved)
+    ready(live)
+    expect(saved.activity).toEqual(live.activity)
+    expect(saved.totalWords).toBe(33)
+    expect(saved.finalizedChapters).toBe(1)
+    expect(saved.activity!.unfinalizedChapters).toEqual([1])
+    expect(saved.activity!.drafts.reduce((sum, row) => sum + row.versions, 0)).toBe(3)
+    expect(saved.activity!.drafts.reduce((sum, row) => sum + row.firstChapters, 0)).toBe(2)
+    expect(saved.activity!.models).toEqual([
+      { day: '2024-03-10', modelId: 'profile', name: 'Writing model', calls: 2, succeeded: 2, cancelled: 0, reported: 2, tokens: 120 },
+      { day: '2024-03-11', modelId: 'profile', name: 'Writing model', calls: 2, succeeded: 0, cancelled: 1, reported: 0, tokens: 0 },
+    ])
+    expect(live).not.toHaveProperty('excerpt')
+    expect(JSON.stringify(live)).not.toContain('PRIVATE_ERROR_DETAIL')
+    expect(f.database.prepare('SELECT total_changes()').pluck().get()).toBe(changes)
+    expect(service.readCurrent(f.projectId, f.database)).not.toHaveProperty('activity')
+  })
   it('accepts only a live opaque capability and invalidates it on revoke or manifest drift', async () => {
     const f = fixture()
     const service = new ProjectPeekService({ scratchRoot: f.scratch, worker })

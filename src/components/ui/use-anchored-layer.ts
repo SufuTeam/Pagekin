@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 
 const GAP = 6
 const MARGIN = 8
+interface MenuPoint { x: number; y: number; returnFocus: HTMLElement | null }
 const TABBABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]'
 
 const tabbablesIn = (layer: HTMLElement) =>
@@ -16,10 +17,13 @@ export function useAnchoredLayer(align: 'start' | 'end'): {
   layerRef: RefObject<HTMLDivElement | null>
   renderLayer: (layer: ReactNode) => ReactNode
   show: () => void
+  showAt: (point: MenuPoint) => void
   toggle: () => void
   close: (returnFocus: boolean) => void
 } {
   const [open, setOpen] = useState(false)
+  const [point, setPoint] = useState<MenuPoint | null>(null)
+  const focusTarget = useRef<HTMLElement | null>(null)
   const layerId = useId()
   const anchorRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -30,14 +34,14 @@ export function useAnchoredLayer(align: 'start' | 'end'): {
 
   const close = useCallback((returnFocus: boolean) => {
     setOpen(false)
-    if (returnFocus) triggerRef.current?.focus()
+    if (returnFocus) (focusTarget.current ?? triggerRef.current)?.focus()
   }, [])
 
   useLayoutEffect(() => {
     const layer = layerRef.current
     const trigger = triggerRef.current
     if (!open || !layer || !trigger) return
-    const rect = trigger.getBoundingClientRect()
+    const rect = point ? new DOMRect(point.x, point.y, 0, 0) : trigger.getBoundingClientRect()
     placedAt.current = anchorRef.current?.getBoundingClientRect() ?? null
     const { clientWidth, clientHeight } = document.documentElement
     const below = clientHeight - rect.bottom - GAP - MARGIN
@@ -45,12 +49,13 @@ export function useAnchoredLayer(align: 'start' | 'end'): {
     const upward = layer.offsetHeight > below && above > below
     layer.style.maxHeight = `${upward ? above : below}px`
     layer.toggleAttribute('data-upward', upward)
-    if (upward) layer.style.bottom = `${clientHeight - rect.top + GAP}px`
-    else layer.style.top = `${rect.bottom + GAP}px`
+    layer.style.bottom = upward ? `${clientHeight - rect.top + GAP}px` : ''
+    layer.style.top = upward ? '' : `${rect.bottom + GAP}px`
     const widest = clientWidth - layer.offsetWidth - MARGIN
-    if (align === 'end') layer.style.right = `${Math.min(Math.max(MARGIN, clientWidth - rect.right), widest)}px`
-    else layer.style.left = `${Math.min(Math.max(MARGIN, rect.left), widest)}px`
-  }, [open, align])
+    const alignEnd = !point && align === 'end'
+    layer.style.right = alignEnd ? `${Math.max(MARGIN, Math.min(clientWidth - rect.right, widest))}px` : ''
+    layer.style.left = alignEnd ? '' : `${Math.max(MARGIN, Math.min(rect.left, widest))}px`
+  }, [open, align, point])
 
   useEffect(() => {
     const layer = layerRef.current
@@ -103,6 +108,13 @@ export function useAnchoredLayer(align: 'start' | 'end'): {
     }
   }, [open, close])
 
+  const showAt = useCallback((at: MenuPoint | null) => {
+    focusTarget.current = at?.returnFocus ?? null
+    setPoint(at)
+    findRoot()
+    setOpen(true)
+  }, [findRoot])
+
   return {
     open,
     layerId,
@@ -110,11 +122,11 @@ export function useAnchoredLayer(align: 'start' | 'end'): {
     triggerRef,
     layerRef,
     renderLayer: (layer) => (root ? createPortal(layer, root) : layer),
-    show: useCallback(() => {
-      findRoot()
-      setOpen(true)
-    }, [findRoot]),
+    show: useCallback(() => showAt(null), [showAt]),
+    showAt,
     toggle: useCallback(() => {
+      focusTarget.current = null
+      setPoint(null)
       findRoot()
       setOpen((value) => !value)
     }, [findRoot]),

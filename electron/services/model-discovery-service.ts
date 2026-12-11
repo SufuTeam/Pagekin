@@ -6,15 +6,19 @@ import type {
 } from '../../src/shared/ipc-channels'
 import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
 import { failedAtProxy } from '../network-proxy'
+import { AcpClient, AcpClientError } from '../llm/acp-client'
+import { resolveAcpSpawnTarget } from '../llm/acp-executable'
 
 interface ModelDiscoveryServiceDependencies {
   fetchImpl?: typeof fetch
   timeoutMs?: number
+  discoverAcpModels?: (model: ModelDiscoveryRequest, signal: AbortSignal) => Promise<DiscoveredModel[]>
 }
 
 type DiscoveryPurpose = 'generation' | 'embedding'
 
 const DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS = 15_000
+const DEFAULT_ACP_MODEL_DISCOVERY_TIMEOUT_MS = 45_000
 const MAX_DISCOVERED_MODEL_ENTRIES = 500
 const MAX_DISCOVERED_MODEL_TEXT_BYTES = 512
 
@@ -96,6 +100,16 @@ function windowTokens(value: unknown): number | undefined {
 function declaredWindow(value: unknown): Pick<DiscoveredModel, 'capabilities'> {
   const contextWindowTokens = windowTokens(value)
   return contextWindowTokens === undefined ? {} : { capabilities: { contextWindowTokens } }
+}
+
+function modelDate(item: object): Pick<DiscoveredModel, 'createdAt'> {
+  const fields = item as Record<string, unknown>
+  for (const value of [fields.release_date, fields.releaseDate, fields.created, fields.created_at, fields.createdAt, fields.createTime]) {
+    const time = typeof value === 'number' ? (value < 1e12 ? value * 1000 : value)
+      : typeof value === 'string' && /^\d{4}-\d\d-\d\d(?:$|T)/u.test(value) ? Date.parse(value) : NaN
+    if (Number.isSafeInteger(time) && time > 0 && time <= 8.64e15) return { createdAt: time }
+  }
+  return {}
 }
 
 function records(value: unknown): Record<string, unknown>[] {
@@ -182,7 +196,7 @@ function parseOpenAIModels(payload: unknown, credential: string): DiscoveredMode
     for (const key of ['reasoning', 'structuredOutput', 'usage'] as const) {
       if (typeof flags[key] === 'boolean') capabilities[key] = flags[key]
     }
-    models.push({ id, name, value: id, ...(Object.keys(capabilities).length ? { capabilities } : {}) })
+    models.push({ id, name, value: id, ...modelDate(item), ...(Object.keys(capabilities).length ? { capabilities } : {}) })
   }
   return models
 }
@@ -217,7 +231,7 @@ function parseGeminiModels(payload: unknown, credential: string, purpose: Discov
     if (!value) return null
     if (seenValues.has(value)) continue
     seenValues.add(value)
-    if (geminiModelServesPurpose(item, value, purpose)) models.push({ id, name, value, ...declaredWindow((item as { inputTokenLimit?: unknown }).inputTokenLimit) })
+    if (geminiModelServesPurpose(item, value, purpose)) models.push({ id, name, value, ...modelDate(item), ...declaredWindow((item as { inputTokenLimit?: unknown }).inputTokenLimit) })
   }
   return { models, listed: seenValues.size }
 }
@@ -240,7 +254,7 @@ function parseAnthropicModels(payload: unknown, credential: string): { models: D
     if (!name) return null
     if (seenValues.has(id)) continue
     seenValues.add(id)
-    models.push({ id, name, value: id, ...declaredWindow((item as { max_input_tokens?: unknown }).max_input_tokens) })
+    models.push({ id, name, value: id, ...modelDate(item), ...declaredWindow((item as { max_input_tokens?: unknown }).max_input_tokens) })
   }
   return { models, listed: seenValues.size }
 }
@@ -276,14 +290,63 @@ export class ModelDiscoveryService {
 
   async discoverModels(model: ModelDiscoveryRequest): Promise<ModelDiscoveryResult> {
     const purpose: DiscoveryPurpose = Array.isArray(model.purposes) && model.purposes.includes('embedding') ? 'embedding' : 'generation'
-    const configuredTimeoutMs = this.dependencies.timeoutMs ?? DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS
+    const defaultTimeout = model.protocol === 'acp'
+      ? DEFAULT_ACP_MODEL_DISCOVERY_TIMEOUT_MS
+      : DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS
+    const configuredTimeoutMs = this.dependencies.timeoutMs ?? defaultTimeout
     const timeoutMs = Number.isFinite(configuredTimeoutMs) && configuredTimeoutMs > 0
       ? configuredTimeoutMs
-      : DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS
+      : defaultTimeout
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), timeoutMs)
 
     try {
+      if (model.protocol === 'acp') {
+        if (purpose === 'embedding' || model.purposes?.includes('rerank')) {
+          return { success: false, reason: 'no_suitable_models' }
+        }
+        try {
+          const discovered = this.dependencies.discoverAcpModels
+            ? await this.dependencies.discoverAcpModels(model, abortController.signal)
+            : await AcpClient.discoverModels(
+                resolveAcpSpawnTarget({
+                  provider: model.provider,
+                  acpConfig: model.acpConfig,
+                  apiKey: model.apiKey,
+                }),
+                { timeoutMs, signal: abortController.signal },
+              )
+          const safeModels: DiscoveredModel[] = []
+          const seen = new Set<string>()
+          for (const entry of discovered.slice(0, MAX_DISCOVERED_MODEL_ENTRIES)) {
+            const value = safeProviderText(entry.value, model.apiKey)
+            if (!value || seen.has(value)) continue
+            const name = safeProviderText(entry.name, model.apiKey) ?? value
+            seen.add(value)
+            safeModels.push({
+              id: value,
+              name,
+              value,
+              ...(entry.capabilities ? { capabilities: entry.capabilities } : {}),
+            })
+          }
+          if (safeModels.length === 0) return { success: false, reason: 'no_models' }
+          return { success: true, models: safeModels }
+        } catch (error) {
+          const code = error instanceof AcpClientError ? error.code : (error as { code?: unknown } | null)?.code
+          if (code === 'LLM_ACP_COMMAND_NOT_FOUND' || code === 'LLM_ACP_CONFIG_INVALID') {
+            return { success: false, reason: 'acp_command_not_found' }
+          }
+          if (code === 'LLM_ACP_AUTH_REQUIRED') {
+            return { success: false, reason: 'auth' }
+          }
+          if (code === 'LLM_STREAM_INVALID') {
+            return { success: false, reason: 'invalid_response' }
+          }
+          return { success: false, reason: 'network' }
+        }
+      }
+
       if (model.protocol === 'anthropic') {
         const requestUrl = resolveAnthropicModelsUrl(model.baseUrl)
         if (urlContainsCredential(requestUrl, model.apiKey)) {

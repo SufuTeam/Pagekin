@@ -43,6 +43,15 @@ export class StreamTransportDiagnostics {
     this.value.phase = 'stream'
   }
 
+  /** 非 HTTP 流式传输（例如 ACP stdio）收到响应事件时记录首包与最近响应时间。 */
+  recordActivity(): void {
+    const elapsed = this.elapsed()
+    const firstResponse = this.value.firstResponseMs === null
+    this.value.firstResponseMs ??= elapsed
+    this.value.lastResponseMs = elapsed
+    this.notify(firstResponse)
+  }
+
   async read(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<ReadableStreamReadResult<Uint8Array>> {
     let result: ReadableStreamReadResult<Uint8Array>
     try {

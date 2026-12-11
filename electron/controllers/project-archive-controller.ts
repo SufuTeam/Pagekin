@@ -1,11 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { app } from 'electron'
+import { app, dialog } from 'electron'
 import { showOpenDialogInLastDirectory, showSaveDialogInLastDirectory } from '../utils/remembered-dialog'
 
 import type {
   ExternalFileGrant,
+  OneDriveExportRequest,
   PortableExportPhase,
   PortableProjectOperationErrorCode,
   PortableProjectExportRequest,
@@ -19,6 +20,8 @@ import {
   type IssuedExternalFileGrant,
 } from '../services/external-file-grant-service'
 import { projectAccess } from '../services/project-access'
+import { isInsideDirectory, OneDriveBackups, oneDriveBackupDirectory } from '../services/onedrive-backup'
+import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 import { exportPortableProjectInWorker, portableExportsRunning, stopPortableExports } from '../services/portable-export-host'
 import { restorePortableProject } from '../services/project-restore-service'
 import { registerRecentProject } from './project-controller'
@@ -178,10 +181,70 @@ function resolveGrantedPath(
   }
 }
 
+function exportArchive(event: ArchiveGrantEvent, request: Pick<PortableProjectExportRequest, 'projectSession' | 'exportId'>, sourceProjectRoot: string, targetArchivePath: string) {
+  return exportPortableProjectInWorker({
+    sourceProjectRoot,
+    projectSession: request.projectSession,
+    targetArchivePath,
+    attemptParentPath: path.dirname(targetArchivePath),
+    onProgress(phase, round) {
+      if (!event.sender.isDestroyed()) event.sender.send('portable-export:progress', { exportId: request.exportId, phase, round })
+    },
+    assertCurrentContext(context, sourceRoot) {
+      const current = projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
+      return projectAccess.sameCanonicalProjectRoot(current.rootPath, sourceRoot)
+    },
+  })
+}
+
 export function registerProjectArchiveController(
   grants: ExternalFileGrantService = externalFileGrants,
 ): void {
   onProjectDatabaseBeforeClose(({ projectPath }) => { void stopPortableExports(projectPath) })
+  const oneDrive = () => new OneDriveBackups(path.join(app.getPath('userData'), 'onedrive-folder.json'))
+  handle('onedrive:view', () => oneDrive().view())
+  handle('onedrive:choose-folder', async () => {
+    const store = oneDrive()
+    const result = await dialog.showOpenDialog({
+      title: mainText(app.getLocale(), '选择 OneDrive 同步文件夹', 'Choose your OneDrive sync folder', 'OneDrive の同期フォルダーを選択'),
+      defaultPath: app.getPath('home'),
+      properties: ['openDirectory'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    store.choose(result.filePaths[0])
+    return store.view()
+  })
+  handle('onedrive:select-version', async (event: ArchiveGrantEvent, root: string, versionId: string) => {
+    const filePath = await oneDrive().archive(root, versionId)
+    const issued = grants.issueFile({ webContentsId: event.sender.id, filePath, operations: ['read'], maxUses: 1, ttlMs: ARCHIVE_GRANT_TTL_MS })
+    return issueSelectedGrant(grants, event, issued, filePath)
+  })
+  handle('onedrive:export', async (event: ArchiveGrantEvent, request: OneDriveExportRequest) => {
+    let sourceRoot: string | undefined
+    let staging: string | undefined
+    try {
+      const active = projectAccess.assertCurrentProjectContext(request.projectSession, getCurrentProjectPath())
+      sourceRoot = active.rootPath
+      const store = oneDrive()
+      store.assertRoot(request.root)
+      if (isInsideDirectory(sourceRoot, oneDriveBackupDirectory(request.root))) throw new Error('PORTABLE_TARGET_INSIDE_SOURCE')
+      const temp = fs.realpathSync.native(app.getPath('temp'))
+      if (isInsideDirectory(request.root, temp)) throw new Error('ONEDRIVE_FOLDER_UNAVAILABLE')
+      if (isInsideDirectory(sourceRoot, temp)) throw new Error('PORTABLE_TARGET_INSIDE_SOURCE')
+      // The worker also creates a raw SQLite snapshot. Keep all working files outside the sync folder.
+      staging = await fs.promises.mkdtemp(path.join(temp, 'pkod-'))
+      const archive = path.join(staging, 'book.ainovel')
+      const receipt = await exportArchive(event, request, sourceRoot, archive)
+      const version = await store.publish(request.root, request.suggestedName, archive, receipt.targetSha256, () => {
+        projectAccess.assertCurrentProjectContext(request.projectSession, getCurrentProjectPath())
+      })
+      return { success: true as const, receipt, version }
+    } catch (error) {
+      return failure('export', error, sourceRoot)
+    } finally {
+      if (staging) await removeDirectoryWithWindowsRetry(staging).catch(error => console.warn('[OneDrive] 临时存档清理失败', error))
+    }
+  })
   app.on('will-quit', event => {
     if (portableExportsRunning() === 0) return
     event.preventDefault()
@@ -250,19 +313,7 @@ export function registerProjectArchiveController(
       )
       sourceRoot = active.rootPath
       const targetArchivePath = resolveGrantedPath(grants, event, request.targetArchiveGrantId, 'create')
-      const receipt = await exportPortableProjectInWorker({
-        sourceProjectRoot: active.rootPath,
-        projectSession: request.projectSession,
-        targetArchivePath,
-        attemptParentPath: path.dirname(path.resolve(targetArchivePath)),
-        onProgress(phase, round) {
-          if (!event.sender.isDestroyed()) event.sender.send('portable-export:progress', { exportId: request.exportId, phase, round })
-        },
-        assertCurrentContext(context, sourceProjectRoot) {
-          const current = projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
-          return projectAccess.sameCanonicalProjectRoot(current.rootPath, sourceProjectRoot)
-        },
-      })
+      const receipt = await exportArchive(event, request, active.rootPath, targetArchivePath)
       return { success: true as const, receipt }
     } catch (error) {
       return failure('export', error, sourceRoot)

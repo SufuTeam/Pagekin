@@ -10,6 +10,8 @@ import type { GenerationTransportDiagnostics } from '../../src/shared/generation
 export type LLMResponse = SharedLLMResponse
 
 export interface LLMGenerateOptions {
+  /** A settings connectivity probe is excluded from usage statistics. */
+  connectionTest?: boolean
   temperature: number | undefined
   maxTokens: number
   outputTokenParameter?: 'max_completion_tokens'
@@ -36,7 +38,7 @@ export interface ProviderUsageEvidence {
   reasoningTokens: number | null
   accounting: 'included-in-completion' | 'separately-billed' | 'unknown'
   totalIncludesReasoning: boolean
-  protocol: 'openai' | 'gemini' | 'anthropic'
+  protocol: 'openai' | 'gemini' | 'anthropic' | 'acp'
 }
 
 export interface ILLMProvider {

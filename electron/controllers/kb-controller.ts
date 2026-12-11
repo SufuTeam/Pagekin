@@ -106,7 +106,7 @@ export function getEmbeddingConfig(): { protocol: 'openai' | 'gemini'; model: Em
   const model = models.find((m) => m.id === targetModelId)
   if (!model) return null
   if (!configuredEmbeddingModelId && !model.purposes.includes('embedding')) return null
-  if (model.protocol === 'anthropic') return null
+  if (model.protocol === 'anthropic' || model.protocol === 'acp') return null
   return {
     protocol: model.protocol as 'openai' | 'gemini',
     model: { provider: model.provider ?? '', baseUrl: model.baseUrl ?? '', apiKey: model.apiKey ?? '', modelName: model.modelName, embeddingOptions: model.embeddingOptions },

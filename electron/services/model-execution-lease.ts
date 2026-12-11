@@ -7,6 +7,7 @@ import type {
 } from '../../src/shared/ipc-channels'
 import { contextWindowOutputCap, resolveContextWindow, type ContextWindowSource } from '../../src/shared/model-profile-draft'
 import { resolveModelProfileCapabilities, resolveModelProfileStructuredOutput } from '../../src/shared/provider-presets'
+import { acpConfigIdentity, canonicalAcpBaseUrl, isAcpProtocol, isValidAcpConfig, normalizeAcpConfig } from '../../src/shared/acp-config'
 
 const DEFAULT_MODEL_EXECUTION_LEASE_TTL_MS = 4 * 60 * 60 * 1_000
 
@@ -60,6 +61,18 @@ function normalizeEndpoint(baseUrl: string): string {
 }
 
 function endpointSubject(model: ModelProfile) {
+  if (isAcpProtocol(model.protocol)) {
+    const normalized = normalizeAcpConfig(model.acpConfig, model.provider)
+    if (!isValidAcpConfig(normalized)) {
+      throw new ModelExecutionLeaseError('MODEL_ENDPOINT_INVALID')
+    }
+    const base = model.baseUrl.trim() ? normalizeEndpoint(model.baseUrl) : canonicalAcpBaseUrl(model.provider)
+    return {
+      provider: model.provider,
+      protocol: model.protocol,
+      endpoint: `${base}|${acpConfigIdentity(normalized, model.provider)}`,
+    }
+  }
   return {
     provider: model.provider,
     protocol: model.protocol,
@@ -136,6 +149,9 @@ function modelRevision(model: ModelProfile): string {
     ...(model.reasoningMapping ? { reasoningMapping: model.reasoningMapping } : {}),
     purposes: model.purposes,
     embeddingOptions: model.embeddingOptions ?? null,
+    ...(isAcpProtocol(model.protocol)
+      ? { acpEnvHash: sha256(normalizeAcpConfig(model.acpConfig, model.provider).env ?? {}) }
+      : {}),
   })
 }
 

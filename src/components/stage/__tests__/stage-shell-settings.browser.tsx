@@ -74,6 +74,22 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it('opens statistics from the top bar and returns to the same unsaved settings form', async () => {
+  useProjectStore.setState({ recentProjectsLoaded: true })
+  const trigger = host!.querySelector<HTMLButtonElement>('header button[aria-label="使用统计"]')!
+  expect(host!.querySelector('nav[aria-label="设置分组"]')!.textContent).not.toContain('使用统计')
+  await act(async () => trigger.click())
+  const dialog = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>('[role="dialog"].usage-dialog')
+    expect(element?.textContent).toContain('书架还是空的')
+    return element!
+  })
+  expect(discardDialog()).toBeUndefined()
+  await act(async () => dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
+  expect(document.querySelector('.usage-dialog')).toBeNull()
+  expect(skillUrl().value).toBe('https://github.com/owner/skill')
+})
+
 describe('书房里的设置页有没保存的输入时，导入旧项目副本完成后要自动打开作品', () => {
   it('先确认放弃；继续编辑时不打开，设置页与输入都留着，提示副本已建立', async () => {
     let importing!: Promise<boolean>

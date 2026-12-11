@@ -242,12 +242,17 @@ async function main() {
     currentStep = 'U03.A06-model-parameters'
     await discoveredOption.click()
     await form.getByPlaceholder('如：DeepSeek 主力 / GPT-4o 备用').fill('U03 隔离模型')
-    await form.getByLabel('上下文窗口').fill('8192')
+    const contextSlider = form.getByRole('slider', { name: '上下文窗口' })
+    await contextSlider.press('Home')
+    for (let i = 0; i < 3; i++) await contextSlider.press('ArrowRight')
+    await form.getByRole('button', { name: /启用标准档位/ }).click()
+    await form.getByLabel('思考强度').selectOption('low')
     await form.getByRole('button', { name: '高级设置' }).click()
-    await form.getByLabel('温度').fill('0.35')
+    const temperature = form.getByRole('slider', { name: '写作创意（温度）' })
+    await temperature.press('Home')
+    for (let i = 0; i < 35; i++) await temperature.press('ArrowRight')
     await form.getByLabel('最大输出 Token').fill('1536')
     await form.getByLabel('模型输出容量').fill('1536')
-    await form.getByLabel('模型推理覆盖').selectOption('low')
     const modelFile = path.join(root(), 'models.json')
     await form.getByRole('button', { name: '保存配置' }).click()
     await persisted(modelFile, models => models.some(model => model.modelName === discoveredModelName
@@ -264,9 +269,9 @@ async function main() {
     const probed = await invoke(page, 'llm:test-connection', savedModel)
     assert.equal(probed.success, true, JSON.stringify(probed.failure))
     assert.deepEqual(fixture.requests[1], { method: 'POST', path: '/v1/chat/completions', authorized: true,
-      parameters: { model: discoveredModelName, max_tokens: 1024, temperature: 0.35, stream: false, reasoning_effort: null } })
+      parameters: { model: discoveredModelName, max_tokens: 1024, temperature: 0.35, stream: false, reasoning_effort: 'low' } })
     assert.equal(fixture.requests.length, 2)
-    pass('U03.A07-request-parameters', 'U03.A07', 'The saved V3 model drove a main-process connection probe whose controlled endpoint observed its exact temperature, the probe output cap within its 1536 limit, and no unsupported reasoning field')
+    pass('U03.A07-request-parameters', 'U03.A07', 'The controlled endpoint received the saved temperature and selected thinking effort in the connection probe.')
 
     currentStep = 'U03.A03-default-valid-section'
     await stage.openSettings(page)

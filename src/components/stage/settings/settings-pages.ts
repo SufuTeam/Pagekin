@@ -17,6 +17,8 @@ export interface SettingsPageSpec {
 export const SETTINGS_GROUPS: readonly { id: string; name: Pair; pages: readonly SettingsPageSpec[] }[] = [
   { id: 'common', name: ['常用', 'Common', '基本'], pages: [
     { id: 'llm', required: { missing: models => !models.defaultModelId }, name: ['AI 模型', 'AI models', 'AIモデル'], lede: ['写作、审稿、修稿都用这里的模型。标为默认的会预先选好，每次运行前仍可临时换。', 'Writing, reviews and revisions use these models. The default is preselected and can be changed before each run.', '執筆、レビュー、改稿にはここで設定したモデルを使います。デフォルトモデルがあらかじめ選ばれますが、実行前にその回だけ変更できます。'] },
+    { id: 'acp', name: ['ACP 代理', 'ACP agents', 'ACP エージェント'], lede: ['使用本机已登录的代理写作、审稿和修稿。', 'Use agents signed in on this computer for writing, reviews and revisions.', 'この端末でログイン済みのエージェントを執筆、レビュー、改稿に使います。'] },
+    { id: 'mcp', name: ['MCP 服务', 'MCP servers', 'MCP サーバー'], lede: ['内置书童 MCP Server 供外部 Claude、Codex、Antigravity 联动书童设置、作品配置与写作 Skills；也可管理外部 MCP 服务器并透传给 ACP 代理。', 'Expose Pagekin’s built-in MCP Server to external Claude, Codex and Antigravity clients for settings, book data and writing skills, or manage external MCP servers forwarded to ACP agents.', '外部クライアントから書童の設定や作品を操作したり、ACP に接続する MCP サーバーを管理したりできます。'] },
     { id: 'embedding', required: { missing: models => !models.defaultEmbeddingModelId }, name: ['检索模型', 'Retrieval model', '検索モデル'], lede: ['知识库用它理解资料的意思，按意思找到相关段落；伏笔、人物与前文都靠它找回。', 'The knowledge base uses it to understand your material and find passages by meaning, which is how foreshadowing, characters and earlier chapters are recalled.', 'ナレッジベースはこのモデルで資料の意味を読み取り、関連する段落を探します。伏線や人物、前の章の文章もこうして見つけます。'] },
     { id: 'appearance', name: ['外观', 'Appearance', '外観'], lede: ['改动立即生效，不需要保存。', 'Changes apply right away. No need to save.', '変更はすぐに反映されます。保存は不要です。'] },
   ] },

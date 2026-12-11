@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ExternalLink, Plus } from 'lucide-react'
+import { isAcpProtocol } from '../../../shared/acp-config'
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import { MODEL_STAGES, routeStageModel } from '../../../shared/model-stage-routing'
 import { BUILTIN_PRESETS } from '../../../shared/provider-presets'
@@ -18,12 +19,17 @@ import ModelProfileList from './ModelProfileList'
 
 export default function ModelsSection({ purposes, header }: { purposes: ModelProfile['purposes']; header: (action: ReactNode) => ReactNode }) {
   const text = useLocaleStore(s => s.text)
-  const section = useModelSection(purposes)
+  const retrieval = purposes.includes('embedding')
+  const section = useModelSection(purposes, { protocolFilter: retrieval ? 'all' : 'api' })
   useUnsavedSettings(section.editingDirty)
   const [deleting, setDeleting] = useState<ModelProfile | null>(null)
-  const retrieval = section.isEmbeddingSection
   const kind = retrieval ? text('检索模型', 'retrieval model', '検索モデル') : text('模型', 'model', 'モデル')
   const embeddingMissing = useLLMStore(s => retrieval && s.loaded && !s.defaultEmbeddingModelId)
+  const defaultAcpModel = useLLMStore(s => {
+    if (retrieval || !s.defaultModelId) return null
+    const found = s.models.find(model => model.id === s.defaultModelId)
+    return found && isAcpProtocol(found.protocol) ? found : null
+  })
   const stagesAssigned = useLLMStore(s => !retrieval && MODEL_STAGES.some(stage => {
     const route = routeStageModel(stage, s)
     return route.source === 'stage' && route.modelId !== s.defaultModelId
@@ -44,6 +50,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
           saving={section.saving}
           purposeOptions={purposes}
           presets={BUILTIN_PRESETS}
+          mode="api"
         />
       </>
     )
@@ -73,6 +80,18 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
             {text('SiliconFlow 提供免费的 BAAI/bge-m3，注册后填上密钥就能用。', 'SiliconFlow offers BAAI/bge-m3 for free. Sign up and add your key.', 'SiliconFlow の BAAI/bge-m3 は無料です。登録して API Key を入力すると利用できます。')}
           </Notice>
         ))}
+      {defaultAcpModel && (
+        <Notice
+          tone="info"
+          title={text(
+            `当前默认模型来自「ACP 代理」：${defaultAcpModel.name || defaultAcpModel.modelName}`,
+            `Default model is from ACP agents: ${defaultAcpModel.name || defaultAcpModel.modelName}`, `現在のデフォルトは ACP エージェントの ${defaultAcpModel.name || defaultAcpModel.modelName} です`,
+          )}
+          actions={<Button variant="secondary" size="sm" onClick={() => leaveSettings(() => useLayoutStore.setState({ settingsSection: 'acp' }))}>{text('去 ACP 代理', 'Go to ACP agents', 'ACP エージェントを開く')}</Button>}
+        >
+          {text('这里仅管理 API 接口模型；若需修改或切换 ACP 代理，请前往左侧「ACP 代理」。', 'This page manages HTTP API models only. Manage or switch ACP agents in ACP agents on the left.', 'ここでは API モデルを管理します。ACP の設定や切り替えは「ACP エージェント」で行えます。')}
+        </Notice>
+      )}
       {stagesAssigned && (
         <Notice
           tone="info"

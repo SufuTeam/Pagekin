@@ -461,7 +461,10 @@ describe('project controller project identity', () => {
     await expect(handler('project:peek-overview')({}, 'not-issued')).resolves.toEqual({ state: 'unavailable' })
     expect(mocks.projectPeekService.peek).not.toHaveBeenCalled()
     await expect(handler('project:peek-overview')({}, 'peek-B')).resolves.toMatchObject({ state: 'ready' })
-    expect(mocks.projectPeekService.peek).toHaveBeenCalledWith('peek-B')
+    expect(mocks.projectPeekService.peek).toHaveBeenCalledWith('peek-B', false)
+    await expect(handler('project:peek-overview')({}, 'not-issued', 'statistics')).resolves.toEqual({ state: 'unavailable' })
+    await handler('project:peek-overview')({}, 'peek-B', 'statistics')
+    expect(mocks.projectPeekService.peek).toHaveBeenLastCalledWith('peek-B', true)
   })
 
   it('reads the current overview only through the validated project session', async () => {
@@ -472,7 +475,9 @@ describe('project controller project identity', () => {
       projectId: 'project-A',
     })
     expect(mocks.projectAccess.assertCurrentProjectContext).toHaveBeenCalledWith(projectSession(), projectA)
-    expect(mocks.projectPeekService.readCurrent).toHaveBeenCalledWith('project-A', expect.any(Object))
+    expect(mocks.projectPeekService.readCurrent).toHaveBeenCalledWith('project-A', expect.any(Object), false)
+    await handler('project:statistics-current')({}, projectSession())
+    expect(mocks.projectPeekService.readCurrent).toHaveBeenLastCalledWith('project-A', expect.any(Object), true)
   })
 
   it('reports the live main-process project database context', async () => {

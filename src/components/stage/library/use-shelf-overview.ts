@@ -2,9 +2,10 @@ import { ignoreFailureSync } from '../../../shared/ignore-failure'
 import { useEffect, useRef, useState } from 'react'
 
 import { ipc } from '../../../services/ipc-client'
+import { globalEventBus } from '../../../shared/event-bus'
 import type { ProjectOverview } from '../../../shared/project-overview'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
-import { sameProjectPathKey } from '../../../shared/project-session-context'
+import { sameProjectPathKey, sameProjectSessionContext } from '../../../shared/project-session-context'
 import { useProjectStore } from '../../../stores/project-store'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { confirmRemoveRecentProject } from '../../project-delete-action'
@@ -13,6 +14,7 @@ export type ShelfOverview = { state: 'loading' | 'empty' } | ProjectOverview
 
 export interface ShelfBook {
   id: string
+  projectId?: string
   name: string
   path: string
   updatedAt: string
@@ -52,18 +54,29 @@ export function useShelfOverview() {
 
   useEffect(() => {
     const reads = currentReads.current
-    const requestId = reads.begin()
     if (!currentKey) return
     const session = captureProjectSession(useProjectStore.getState().currentProject)
     if (!session) return
     const requestKey = `current:${currentKey}`
-    const isCurrent = () => reads.isLatest(requestId) && isProjectSessionCurrent(session)
-    void ipc.invokeWithProjectSession(session, 'project:overview-current').then(result => {
-      if (isCurrent()) setCurrentResult({ requestKey, overview: result })
-    }).catch(() => {
-      if (isCurrent()) setCurrentResult({ requestKey, overview: { state: 'unavailable' } })
+    const load = () => {
+      if (!isProjectSessionCurrent(session)) return
+      const requestId = reads.begin()
+      const isCurrent = () => reads.isLatest(requestId) && isProjectSessionCurrent(session)
+      void ipc.invokeWithProjectSession(session, 'project:overview-current').then(result => {
+        if (isCurrent()) setCurrentResult({ requestKey, overview: result })
+      }).catch(() => {
+        if (isCurrent()) setCurrentResult({ requestKey, overview: { state: 'unavailable' } })
+      })
+    }
+    load()
+    const offResources = globalEventBus.on('REFRESH_RESOURCE', ({ projectSession, resources }) => {
+      if (!sameProjectSessionContext(projectSession, session)) return
+      if (resources.some(resource => resource === 'drafts' || resource === 'blueprints' || resource === 'all')) load()
     })
-    return () => { reads.begin() }
+    const offFinalize = globalEventBus.on('FINALIZE_COMPLETE', ({ projectSession }) => {
+      if (sameProjectSessionContext(projectSession, session)) load()
+    })
+    return () => { offResources(); offFinalize(); reads.begin() }
   }, [currentKey])
 
   const activeSelection = selection?.currentKey === currentKey
@@ -105,6 +118,7 @@ export function useShelfOverview() {
     clearSelection: () => setSelection(null),
     recentProjects: recentProjects.map((project): ShelfBook => ({
       id: project.previewCapabilityId ?? project.path,
+      projectId: project.projectId ?? (currentProject && sameProjectPathKey(currentProject.path, project.path) ? currentProject.id : undefined),
       name: project.name,
       path: project.path,
       updatedAt: project.updatedAt,

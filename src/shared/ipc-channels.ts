@@ -26,6 +26,15 @@ import type {
 } from './reasoning-types'
 import type { EmbeddingOptions } from './embedding-options'
 import type { ModelCapabilities } from './provider-presets'
+import type { AcpModelConfig } from './acp-config'
+import type {
+  EditableMCPServer,
+  ExternalMCPCandidate,
+  ExternalMCPClientSource,
+  PagekinBuiltinMCPInfo,
+  PagekinBuiltinMCPTestResult,
+  SaveMCPServerInput,
+} from './mcp-config'
 import type { ModelProviderResourceId } from './model-provider-resources'
 import type { WritingLanguage } from './writing-language'
 import type { DraftStatus } from './draft-status'
@@ -207,6 +216,7 @@ export interface GlobalConfig {
   autoSaveInterval: number
   updatePreferences?: UpdatePreferences
   dialogDirectories?: Partial<Record<DialogDirectoryKind, string>>
+  mcpBuiltinAcpBridge?: boolean
   proxy?: {
     enabled: boolean
     type: 'http' | 'socks5'
@@ -273,6 +283,25 @@ export interface PortableProjectExportRequest {
   targetArchiveGrantId: string
   projectSession: ProjectSessionContext
   exportId?: string
+}
+
+export interface OneDriveBackupVersion {
+  id: string
+  title: string
+  createdAt: string
+}
+
+export interface OneDriveBackupView {
+  root: string | null
+  available: boolean
+  versions: OneDriveBackupVersion[]
+}
+
+export interface OneDriveExportRequest {
+  root: string
+  suggestedName: string
+  projectSession: ProjectSessionContext
+  exportId: string
 }
 
 export type PortableExportPhase = 'snapshot' | 'check' | 'tidy' | 'package'
@@ -421,10 +450,16 @@ export interface ProjectChannels {
     }>
   }
   'project:peek-overview': {
-    args: [capabilityId: string]
+    args: [capabilityId: string, detail?: 'statistics']
     return: ProjectOverview
   }
+  'project:read-book-cover': { args: [projectPath: string, projectId: string]; return: string | null }
+  'project:set-book-cover': { args: [projectPath: string, projectId: string, cover: string | null]; return: void }
   'project:overview-current': {
+    args: []
+    return: ProjectOverview
+  }
+  'project:statistics-current': {
     args: []
     return: ProjectOverview
   }
@@ -448,6 +483,16 @@ export interface ProjectChannels {
   'dialog:select-project-archive-export': {
     args: [suggestedName: string]
     return: ExternalFileGrant | null
+  }
+  'onedrive:view': { args: []; return: OneDriveBackupView }
+  'onedrive:choose-folder': { args: []; return: OneDriveBackupView | null }
+  'onedrive:export': {
+    args: [request: OneDriveExportRequest]
+    return: { success: true; receipt: PortableProjectExportReceipt; version: OneDriveBackupVersion } | PortableProjectOperationFailure
+  }
+  'onedrive:select-version': {
+    args: [root: string, versionId: string]
+    return: ExternalFileGrant
   }
   'dialog:select-project-archive': {
     args: []
@@ -541,6 +586,8 @@ export interface DiscoveredModel {
   id: string
   name: string
   value: string
+  /** 创建或发布日期（Unix 毫秒），仅用于候选列表。 */
+  createdAt?: number
   capabilities?: Partial<ModelCapabilities>
 }
 
@@ -552,6 +599,7 @@ export type ModelDiscoveryErrorCode =
   | 'invalid_response'
   | 'no_models'
   | 'no_suitable_models'
+  | 'acp_command_not_found'
 
 export type ModelDiscoveryResult =
   | { success: true; models: DiscoveredModel[] }
@@ -559,7 +607,7 @@ export type ModelDiscoveryResult =
 
 export type ModelDiscoveryRequest = Pick<
   ModelProfile,
-  'provider' | 'protocol' | 'baseUrl' | 'apiKey' | 'purposes'
+  'provider' | 'protocol' | 'baseUrl' | 'apiKey' | 'purposes' | 'acpConfig'
 >
 
 export type LocalContextWindowRequest = Pick<
@@ -579,6 +627,10 @@ export interface LLMChannels {
   'llm:discover-models': {
     args: [request: ModelDiscoveryRequest]
     return: ModelDiscoveryResult
+  }
+  'llm:detect-acp-platforms': {
+    args: []
+    return: import('./acp-config').AcpPlatformDetection[]
   }
   'llm:save-model': {
     args: [model: ModelProfile]
@@ -779,6 +831,7 @@ interface LLMResponseBase {
   usage?: TokenUsage
   error?: string
   httpFailure?: { status: number; body: string }
+  acpFailure?: { code: string; detail?: string }
 }
 
 export type LLMResponse =
@@ -805,15 +858,29 @@ export interface TokenUsage {
 export interface ModelProfile {
   id: string
   name: string
-  provider: 'openai' | 'gemini' | 'deepseek' | 'ollama' | 'bigmodel' | 'bigmodel-anthropic' | 'novelai' | 'xai' | 'siliconflow' | 'custom'
-  protocol: 'openai' | 'gemini' | 'anthropic'
+  provider:
+    | 'openai'
+    | 'gemini'
+    | 'deepseek'
+    | 'ollama'
+    | 'bigmodel'
+    | 'bigmodel-anthropic'
+    | 'novelai'
+    | 'xai'
+    | 'siliconflow'
+    | 'acp-codex'
+    | 'acp-claude'
+    | 'acp-antigravity'
+    | 'custom'
+  protocol: 'openai' | 'gemini' | 'anthropic' | 'acp'
   modelName: string
   apiKey: string
   baseUrl: string
+  acpConfig?: AcpModelConfig
   temperature: number
   capabilities?: ModelCapabilities
   capabilitySources?: Partial<Record<keyof ModelCapabilities, 'endpoint' | 'preset' | 'manual' | 'unknown'>>
-  learnedContextWindow?: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'> & { tokens: number }
+  learnedContextWindow?: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName' | 'acpConfig'> & { tokens: number }
   maxTokens: number
   purposes: Array<'generation' | 'refinement' | 'summary' | 'embedding' | 'rerank'>
   reasoningOverride?: ReasoningOverride
@@ -868,6 +935,10 @@ import type {
 
 export interface DatabaseChannels {
   'db:close': { args: [expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
+  'db:project-data-version': {
+    args: [expectedProjectPath: string]
+    return: { connectionId: number; version: number; changedSinceOpen: boolean } | null
+  }
 
   'db:project-core-get': {
     args: [expectedProjectPath: string]
@@ -1304,6 +1375,7 @@ export type MCPConfigLoadResponse =
   | ({ status: 'error'; servers: []; failure: Failure } & { success: false })
 
 export interface MCPChannels {
+  'usage:report': { args: [query: import('./protocol-usage').UsageQuery]; return: import('./protocol-usage').UsageReport }
   'mcp:load-config': { args: []; return: MCPConfigLoadResponse }
   'mcp:connect': { args: [serverId: string]; return: { success: boolean; failure?: Failure } }
   'mcp:disconnect': { args: [serverId: string]; return: { success: boolean; failure?: Failure } }
@@ -1313,6 +1385,15 @@ export interface MCPChannels {
   'mcp:call-tool': { args: [serverId: string, toolName: string, args: Record<string, unknown>]; return: { success: boolean; content: string; failure?: Failure } }
   'mcp:get-servers-status': { args: []; return: MCPServerStatus[] }
   'mcp:get-config-path': { args: []; return: string }
+  'mcp:list-editable-servers': { args: []; return: { success: boolean; servers: EditableMCPServer[]; configPath: string; error?: string } }
+  'mcp:save-server': { args: [input: SaveMCPServerInput]; return: { success: boolean; error?: string } }
+  'mcp:delete-server': { args: [serverId: string]; return: { success: boolean; error?: string } }
+  'mcp:toggle-server-acp': { args: [serverId: string, passToAcp: boolean]; return: { success: boolean; error?: string } }
+  'mcp:get-builtin-server-info': { args: []; return: PagekinBuiltinMCPInfo }
+  'mcp:set-builtin-acp-bridge': { args: [enabled: boolean]; return: { success: boolean; injectToAcp: boolean } }
+  'mcp:test-builtin-server': { args: []; return: PagekinBuiltinMCPTestResult }
+  'mcp:discover-external-configs': { args: []; return: ExternalMCPCandidate[] }
+  'mcp:import-external-server': { args: [source: ExternalMCPClientSource, serverId: string]; return: { success: boolean; importedId?: string; error?: string } }
 }
 
 export type AllInvokeChannels = LegacyRosterGenerationChannels & CharacterAvatarChannels & CloudBackupChannels & GraphGenerationChannels & FinalizationGenerationChannels & EditorInlineGenerationChannels & ImportGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizedCharacterGenerationChannels & CharacterProposalChannels & GenerationOwnerChannels & StartupChannels & WindowChannels & OfficialHomepageChannels & ModelProviderResourceChannels & ConfigChannels & UpdateChannels & ProjectChannels & FileChannels & AppDataChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ChapterLifecycleChannels & ImportChannels & MCPChannels

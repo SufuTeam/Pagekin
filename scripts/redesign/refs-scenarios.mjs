@@ -397,7 +397,8 @@ export const REFS_SCENARIOS = {
     await shoot('models-name-auto')
     assert.deepEqual(beforeOpen, { expanded: 'false', requests: 1 }, '填好 Key 就自动获取一次，不需要展开')
     assert.equal(observed.requests, 1, '展开不重复获取')
-    assert.deepEqual(observed.options.map(text => text.trim()), [...FIXTURE_ENDPOINT_MODELS], '候选只来自端点，按端点顺序')
+    assert.deepEqual(observed.options.map(text => text.trim()), [FIXTURE_ENDPOINT_MODELS[4],
+      ...FIXTURE_ENDPOINT_MODELS.slice(0, 4), ...FIXTURE_ENDPOINT_MODELS.slice(5).reverse()], '优先列出有日期的模型，同系列按版本降序')
     assert.equal(observed.status, `已从端点获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
     return observed
   } },
@@ -419,7 +420,7 @@ export const REFS_SCENARIOS = {
     const observed = await openFixtureModelSuggestions(context, 'zh-CN')
     await context.shoot('models-name-endpoint')
     assert.equal(observed.requests, 1, '展开时自动获取一次')
-    assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[0], JSON.stringify(observed))
+    assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[4], JSON.stringify(observed))
     assert.ok(observed.options.some(text => text.startsWith('gateway/novel-writer-pro')), JSON.stringify(observed))
     assert.ok(observed.options.every(text => !/推荐/u.test(text)), JSON.stringify(observed))
     assert.equal(observed.status, `已从端点获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
@@ -432,7 +433,7 @@ export const REFS_SCENARIOS = {
   'models-name-en': { model: true, setup: seedStageSample, run: async context => {
     const observed = await openFixtureModelSuggestions(context, 'en-US')
     await context.shoot('models-name-en')
-    assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[0], JSON.stringify(observed))
+    assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[4], JSON.stringify(observed))
     assert.ok(observed.options.every(text => !/Recommended/u.test(text)), JSON.stringify(observed))
     assert.equal(observed.status, `Fetched ${FIXTURE_ENDPOINT_MODELS.length} models from the endpoint.`)
     return observed
@@ -479,7 +480,7 @@ export const REFS_SCENARIOS = {
     assert.equal(await page.locator('input[role="combobox"]').inputValue(), '', '切换服务商后模型名留空')
     await page.locator('input[role="combobox"]').fill('gemini-3.8-flash')
     await page.getByRole('button', { name: '高级设置', exact: true }).click()
-    await page.getByLabel('模型推理覆盖', { exact: true }).selectOption('off')
+    await page.getByLabel('思考强度', { exact: true }).selectOption('off')
     const settings = page.locator('[data-model-reasoning-override-settings]')
     await settings.evaluate(element => element.scrollIntoView({ block: 'center' }))
     const observed = { modelName: await page.locator('input[role="combobox"]').inputValue(), text: await settings.innerText(),

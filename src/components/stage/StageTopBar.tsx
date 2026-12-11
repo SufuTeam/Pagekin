@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleDashed, Maximize2, Minimize2, Minus, Search, Settings, Square, X } from 'lucide-react'
+import { ChartColumn, Check, ChevronDown, CircleDashed, Maximize2, Minimize2, Minus, Search, Settings, Square, X } from 'lucide-react'
 import { ipc } from '../../services/ipc-client'
 import { APP_BRAND } from '../../shared/brand'
 import { useEditorStore } from '../../stores/editor-store'
@@ -90,6 +90,12 @@ export default function StageTopBar({ crumbs, library, focus, focusTitle, workMe
         </button>
       </div>
       <RunCapsule />
+      <Button variant="text" size="sm" className="stage-usage-launch" aria-haspopup="dialog"
+        aria-label={text('使用统计', 'Usage statistics', '利用統計')}
+        title={text('使用统计', 'Usage statistics', '利用統計')}
+        onClick={() => useStageStore.setState({ statisticsOpen: true })}>
+        <ChartColumn size={16} aria-hidden="true" /><span>{text('使用统计', 'Usage statistics', '利用統計')}</span>
+      </Button>
       {library && (
         <Button variant="icon" size="sm" aria-label={text('设置', 'Settings', '設定')} onClick={() => navigate({ kind: 'settings', section: 'llm' })}>
           <Settings size={16} aria-hidden="true" />

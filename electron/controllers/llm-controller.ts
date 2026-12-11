@@ -12,26 +12,19 @@ import { IPC_HANDLER_FAILED, registeredErrorCode, wireNote } from '../../src/i18
 import type { MessageKey } from '../../src/i18n/messages/en-US'
 import { authorOwned, failureCode, type FailureCode, type WireFailure, type WireNote } from '../../src/shared/failure'
 import { isReasoningMapping, reasoningAdapterFitsProtocol } from '../../src/shared/reasoning-types'
-import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
+import { canonicalAcpBaseUrl, isValidAcpConfig, normalizeAcpConfig } from '../../src/shared/acp-config'
 import { connectionFailureCode } from '../../src/shared/connection-failure'
 import { sameModelIdentity, withLearnedContextWindow } from '../../src/shared/model-profile-draft'
 import { assignStageModel, availableGenerationModelId, isModelStage, parseStageModelIds, removeModelFromStages } from '../../src/shared/model-stage-routing'
 import type { RerankFailure } from '../../src/shared/knowledge-ranking'
 import { RerankError, requestOrder } from '../rerank'
-import { LLMFactory } from '../llm/llm-factory'
-import { resolveGenerationParameters } from '../llm/generation-parameter-policy'
+import { connectionTestTimeoutMs, probeGenerationConnection } from '../llm/generation-connection-test'
+import { detectAcpPlatforms } from '../llm/acp-executable'
+import { handle } from '../ipc/handle'
 import { ModelExecutionLeaseRegistry } from '../services/model-execution-lease'
 import { ModelDiscoveryService } from '../services/model-discovery-service'
 import { failedAtProxy } from '../network-proxy'
-import { handle } from '../ipc/handle'
-
-const CONNECTION_TEST_MAX_TOKENS = 1024
-const LOCAL_CONNECTION_TEST_TIMEOUT_MS = 120_000
-const CLOUD_CONNECTION_TEST_TIMEOUT_MS = 30_000
-
-function connectionTestTimeoutMs(model: ModelProfile): number {
-  return isLocalModelEndpoint(model) ? LOCAL_CONNECTION_TEST_TIMEOUT_MS : CLOUD_CONNECTION_TEST_TIMEOUT_MS
-}
+import { acquireModelConfigLock } from '../utils/model-config-lock'
 
 const RERANK_TEST_NOTES = {
   timeout: 'error.rerankTestTimeout',
@@ -97,7 +90,9 @@ function withStoredLearnedWindow(incoming: ModelProfile, stored: ModelProfile | 
 }
 
 function rememberContextWindow(snapshot: ModelProfile, windowTokens: number): void {
+  let release: (() => void) | undefined
   try {
+    release = acquireModelConfigLock(MODELS_CONFIG_PATH)
     const models = loadModelConfigsForUpdate()
     const idx = models.findIndex((m) => m.id === snapshot.id)
     if (idx < 0 || !sameModelIdentity(models[idx], snapshot)) return
@@ -107,6 +102,8 @@ function rememberContextWindow(snapshot: ModelProfile, windowTokens: number): vo
     saveModelConfigs(models)
   } catch (error) {
     console.error('[AI Novel Writer] Could not remember the learned context window.', error)
+  } finally {
+    release?.()
   }
 }
 
@@ -121,7 +118,7 @@ function connectionTestFailure(failure: unknown) {
   return { success: false as const, failure: { code: code ?? CONNECTION_TEST_FAILED } satisfies WireFailure }
 }
 
-function providerConnectionFailure(response: Extract<LLMResponse, { success: false }>) {
+function providerConnectionFailure(model: ModelProfile, response: Extract<LLMResponse, { success: false }>) {
   if (response.error === 'LLM_REQUEST_FAILED' && response.httpFailure) {
     const { status, body } = response.httpFailure
     return testFailure(body.trim()
@@ -130,6 +127,14 @@ function providerConnectionFailure(response: Extract<LLMResponse, { success: fal
   }
   if (response.error === 'LLM_RESPONSE_INCOMPLETE') {
     return testFailure(wireNote('error.modelResponseIncomplete', { finishReason: authorOwned(response.finishReason) }))
+  }
+  if (response.acpFailure) {
+    const code = response.acpFailure.code
+    const command = model.acpConfig?.command.trim()
+    if (code === 'LLM_ACP_COMMAND_NOT_FOUND' && command) {
+      return { success: false as const, failure: { code, note: wireNote('error.acpCommandNotFoundNamed', { command: authorOwned(command) }) } satisfies WireFailure }
+    }
+    return connectionTestFailure(code)
   }
   return connectionTestFailure(response.error)
 }
@@ -156,27 +161,47 @@ export function registerLLMController() {
     }
   })
 
+  handle('llm:detect-acp-platforms', async () => detectAcpPlatforms())
+
   handle('llm:save-model', async (_event, model: ModelProfile) => {
+    let release: (() => void) | undefined
     try {
       if (model.reasoningMapping !== undefined && (!isReasoningMapping(model.reasoningMapping)
         || !reasoningAdapterFitsProtocol(model.protocol, model.reasoningMapping.adapter))) {
         throw new Error('INVALID_REASONING_MAPPING')
       }
+      let nextModel = model
+      if (model.protocol === 'acp') {
+        const acpConfig = normalizeAcpConfig(model.acpConfig, model.provider)
+        if (!isValidAcpConfig(acpConfig)) {
+          throw new Error('LLM_ACP_CONFIG_INVALID')
+        }
+        nextModel = {
+          ...model,
+          baseUrl: model.baseUrl.trim() || canonicalAcpBaseUrl(model.provider),
+          acpConfig,
+        }
+      }
+      release = acquireModelConfigLock(MODELS_CONFIG_PATH)
       const models = loadModelConfigsForUpdate()
-      const idx = models.findIndex((m) => m.id === model.id)
-      if (idx >= 0) models[idx] = withStoredLearnedWindow(model, models[idx])
-      else models.push(withStoredLearnedWindow(model, undefined))
+      const idx = models.findIndex((m) => m.id === nextModel.id)
+      if (idx >= 0) models[idx] = withStoredLearnedWindow(nextModel, models[idx])
+      else models.push(withStoredLearnedWindow(nextModel, undefined))
       saveModelConfigs(models)
       return { success: true }
     } catch (error) {
       return settingsFailure(error)
+    } finally {
+      release?.()
     }
   })
 
   handle('llm:delete-model', async (_event, modelId: string) => {
+    let release: (() => void) | undefined
     let originalConfig: GlobalConfig | undefined
     let configChanged = false
     try {
+      release = acquireModelConfigLock(MODELS_CONFIG_PATH)
       const modelsRead = tryReadJsonFile<StoredModelProfile[]>(MODELS_CONFIG_PATH)
       if (modelsRead.status === 'error') throw new Error('LLM_MODEL_CONFIG_CORRUPT', { cause: modelsRead.error })
       const originalModels = modelsRead.status === 'ok' ? normalizeModelProfiles(modelsRead.value) : []
@@ -228,6 +253,8 @@ export function registerLLMController() {
       }
     } catch (error) {
       return settingsFailure(error)
+    } finally {
+      release?.()
     }
   })
 
@@ -311,28 +338,17 @@ export function registerLLMController() {
     try {
       if (model.purposes?.includes('rerank')) return await testRerankConnection(model)
 
-      const messages = [{ role: 'user', content: 'Say "hello" and nothing else.' }]
-      const provider = LLMFactory.getProvider(model)
-
       if (model.purposes?.includes('embedding')) {
-        if (model.protocol === 'anthropic') return testFailure(wireNote('error.connectionTestEmbeddingUnsupported'))
+        if (model.protocol === 'anthropic' || model.protocol === 'acp') {
+          const protocol = model.protocol === 'acp' ? 'ACP' : 'Anthropic'
+          return testFailure(wireNote('error.connectionTestEmbeddingUnsupported', { protocol: authorOwned(protocol) }))
+        }
         const { generateEmbeddings } = await import('../embedding')
         await generateEmbeddings(['hello'], model.protocol, model, undefined, undefined, deadline.signal)
       } else {
-        const res = await provider.generate(
-          model,
-          messages,
-          {
-            ...resolveGenerationParameters(model, {
-              maxTokens: CONNECTION_TEST_MAX_TOKENS,
-              reasoningStage: 'general',
-              creativeStrategy,
-            }),
-            signal: deadline.signal,
-          },
-        )
+        const res = await probeGenerationConnection(model, deadline.signal, creativeStrategy)
         if (deadline.signal.aborted) return timedOut()
-        if (!res.success) return providerConnectionFailure(res)
+        if (!res.success) return providerConnectionFailure(model, res)
       }
       return { success: true as const }
     } catch (error) {

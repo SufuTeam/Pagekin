@@ -102,6 +102,21 @@ afterEach(async () => {
 })
 
 describe('设置页', () => {
+  it('从 MCP 服务配置同一组 API 模型，并能回到服务列表', async () => {
+    const invoke = win.aiNovelAPI!.invoke
+    win.aiNovelAPI!.invoke = (channel, ...args) => channel === 'mcp:list-editable-servers'
+      ? Promise.resolve({ success: true, servers: [], configPath: '' }) : invoke(channel, ...args)
+    useLayoutStore.setState({ settingsSection: 'mcp' })
+    await mount()
+    await click(byName('配置模型 API'))
+    expect(heading()).toBe('模型 API 配置')
+    expect(host!.querySelector('[aria-label="AI 模型"]')?.textContent).toContain('DeepSeek V4 Flash')
+    await click(byName('添加模型'))
+    expect(host!.querySelector('input[type="password"]')).toBeTruthy()
+    await click(byName('返回 MCP 服务'))
+    expect(heading()).toBe('MCP 服务')
+  })
+
   it('按常用、高级、其他三组排列，按参数打开对应分组', async () => {
     useLayoutStore.setState({ settingsSection: 'backup' })
     await mount()
@@ -110,7 +125,7 @@ describe('设置页', () => {
       pages: [...group.querySelectorAll('.stage-set-link-name')].map(name => name.textContent),
     }))
     expect(groups).toEqual([
-      { group: '常用', pages: ['AI 模型', '检索模型', '外观'] },
+      { group: '常用', pages: ['AI 模型', 'ACP 代理', 'MCP 服务', '检索模型', '外观'] },
       { group: '高级', pages: ['分工模型', '网络代理', '提示词模板', '写作 Skills'] },
       { group: '其他', pages: ['项目备份', '关于与更新'] },
     ])
@@ -139,7 +154,7 @@ describe('设置页', () => {
       group: group.label,
       pages: [...group.querySelectorAll('option')].map(option => option.textContent),
     }))).toEqual([
-      { group: '常用', pages: ['AI 模型 · 必需', '检索模型 · 未配置', '外观'] },
+      { group: '常用', pages: ['AI 模型 · 必需', 'ACP 代理', 'MCP 服务', '检索模型 · 未配置', '外观'] },
       { group: '高级', pages: ['分工模型', '网络代理', '提示词模板', '写作 Skills'] },
       { group: '其他', pages: ['项目备份', '关于与更新'] },
     ])
@@ -174,6 +189,88 @@ describe('设置页', () => {
     await click(dialogButton('放弃修改'))
     expect(heading()).toBe('关于与更新')
     expect(value()).toBe('about')
+  })
+
+  it('从内置平台接入 ACP 代理时可以直接测试和保存预设', async () => {
+    const acpAgent: ModelProfile = {
+      id: 'acp-1', name: 'Antigravity 主力', provider: 'acp-antigravity', protocol: 'acp',
+      modelName: 'default', apiKey: '', baseUrl: 'acp://antigravity',
+      acpConfig: { command: 'agy', args: ['acp'] }, temperature: 0.7, maxTokens: 16_384, purposes: ['generation'],
+    }
+    const invoke = win.aiNovelAPI!.invoke
+    win.aiNovelAPI!.invoke = async (channel, ...args) => channel === 'llm:detect-acp-platforms'
+      ? [
+          { provider: 'acp-codex', available: true, resolution: 'npx', resolvedCommand: 'npx -y @agentclientprotocol/codex-acp' },
+          { provider: 'acp-claude', available: false, resolution: 'missing' },
+          { provider: 'acp-antigravity', available: true, resolution: 'direct', resolvedCommand: 'C:\\Users\\demo\\AppData\\Local\\agy\\bin\\agy.exe' },
+        ]
+      : invoke(channel, ...args)
+    const testConnection = vi.fn(async () => ({ success: true }))
+    const saveModel = vi.fn(async () => true)
+    useLLMStore.setState({ models: [MODEL, acpAgent], defaultModelId: 'flash', testConnection, saveModel })
+    await mount()
+
+    expect([...host!.querySelectorAll('[aria-label="AI 模型"] li')].map(item => item.querySelector('.stage-set-model-name')?.textContent))
+      .toEqual(['DeepSeek V4 Flash默认'])
+
+    await click(byName('ACP 代理'))
+    expect(heading()).toBe('ACP 代理')
+    expect([...host!.querySelectorAll('[aria-label="ACP 代理"] li')].map(item => item.querySelector('.stage-set-model-name')?.textContent))
+      .toEqual(['Antigravity 主力'])
+
+    await click(byName('添加代理'))
+    await expect.poll(() => host!.textContent).toContain('首次启动会下载适配器')
+    expect(host!.querySelector('[data-acp-platform="acp-claude"]')?.textContent).toContain('需要安装')
+    expect(host!.querySelector('[data-acp-platform="acp-antigravity"]')?.textContent).toContain('已检测到工具')
+
+    await click(byName('接入 Antigravity'))
+    const manualOptions = host!.querySelector<HTMLDetailsElement>('.stage-acp-options')!
+    expect(manualOptions.open).toBe(false)
+    const launchCommand = manualOptions.querySelector<HTMLInputElement>('input[aria-label="ACP 启动命令"]')!
+    expect(launchCommand.getClientRects()).toHaveLength(0)
+    await click(byName('测试连接'))
+    const expected = expect.objectContaining({
+      provider: 'acp-antigravity', protocol: 'acp', modelName: 'default',
+      acpConfig: { command: 'agy', args: ['acp'] },
+    })
+    expect(testConnection).toHaveBeenCalledWith(expected)
+    expect(host!.querySelector('.stage-acp-connection > [role="status"]')?.textContent).toBe('连接成功')
+
+    await click(manualOptions.querySelector('summary') ?? undefined)
+    expect(launchCommand.value).toBe('agy')
+    expect(launchCommand.getClientRects()).toHaveLength(1)
+    await click(byName('保存配置'))
+    expect(saveModel).toHaveBeenCalledWith(expected)
+  })
+
+  it('缺少 ACP 工具时展示安装与登录步骤，重检成功后回到接入状态', async () => {
+    const invoke = win.aiNovelAPI!.invoke
+    const detect = vi.fn()
+      .mockResolvedValueOnce([{ provider: 'acp-codex', available: false, resolution: 'missing' }])
+      .mockResolvedValue([{ provider: 'acp-codex', available: true, resolution: 'direct', resolvedCommand: 'codex-acp' }])
+    const openResource = vi.fn<(resource: unknown) => Promise<{ success: boolean }>>(async () => ({ success: true }))
+    win.aiNovelAPI!.invoke = async (channel, ...args) => {
+      if (channel === 'llm:detect-acp-platforms') return detect()
+      if (channel === 'model-provider-resource:open') return openResource(args[0])
+      return invoke(channel, ...args)
+    }
+    useLayoutStore.setState({ settingsSection: 'acp' })
+    await mount()
+
+    await expect.poll(() => byName('Codex 安装指引')).toBeDefined()
+    await click(byName('Codex 安装指引'))
+    const guide = host!.querySelector('section[aria-label="安装与登录"]')
+    expect(guide?.textContent).toContain('Node.js LTS')
+    expect(guide?.textContent).toContain('@openai/codex @agentclientprotocol/codex-acp')
+    expect(guide?.textContent).toMatch(/codex(?:\.cmd|")? login/)
+    await click(byName('下载 Node.js'))
+    expect(openResource).toHaveBeenCalledWith('node-download')
+
+    await click(byName('重新检测'))
+    await expect.poll(() => host!.textContent).toContain('已检测到工具')
+    expect(host!.querySelector('section[aria-label="安装与登录"]')).toBeNull()
+    expect(host!.querySelector<HTMLDetailsElement>('details.stage-acp-help')?.open).toBe(false)
+    expect(byName('测试连接')?.disabled).toBe(false)
   })
 
   it('AI 模型与检索模型标为必需，没配默认模型时导航和页头都标「未配置」', async () => {
@@ -307,7 +404,7 @@ describe('设置页', () => {
 
     await click(byName('编辑「DeepSeek V4 Flash」'))
     await expect.poll(contextWindowSource).toBe('learned')
-    expect(host!.querySelector<HTMLInputElement>('input[aria-label="上下文窗口"]')?.value).toBe('65536')
+    expect(host!.querySelector<HTMLInputElement>('input[aria-label="上下文窗口"]')?.getAttribute('aria-valuetext')).toBe('65,536 tokens')
   })
 
   it('设置页开着时窗口重新获得焦点：读到实测窗口，正在填的编辑表单不被覆盖', async () => {

@@ -15,11 +15,13 @@ import type {
   ProjectOverviewStageStatus,
   ProjectPeekCapability,
   ReadyProjectOverview,
+  ProjectActivity,
 } from '../../src/shared/project-overview'
 import { getDesktopMigrationRegistry } from '../migrations/desktop-registry'
 import type { RecognizedSchema } from '../migrations/registry'
 import { probeSchema } from '../migrations/runner'
 import { CURRENT_DRAFT_STATUS_SQL } from '../../src/shared/draft-status'
+import { resolveWritingLanguage } from '../../src/shared/writing-language'
 import { SqliteSchemaAdapter } from '../migrations/sqlite-schema-adapter'
 import { runProjectSqliteJobInWorker, type ProjectSqliteWorkerOptions } from './project-sqlite-host'
 import { verifyOpenedSchema } from './sqlite-project-migration'
@@ -48,6 +50,7 @@ export interface PeekSnapshotRequest {
   manifestFingerprint: string
   scratchRoot: string
   recognizedSchemas: readonly RecognizedSchema[]
+  includeActivity?: boolean
 }
 
 interface PhysicalFileState {
@@ -188,11 +191,35 @@ interface FinalizedRow {
   contentSnapshot: string | null
 }
 
+function readActivity(database: BetterSqlite3.Database, drafted: number[], finalized: number[]): ProjectActivity {
+  const drafts = database.prepare(`
+    WITH versions AS (
+      SELECT date(created_at, 'localtime') AS day,
+             ROW_NUMBER() OVER (PARTITION BY chapter_number ORDER BY julianday(created_at), version, id) AS position
+      FROM drafts WHERE chapter_number > 0 AND julianday(created_at) IS NOT NULL
+    )
+    SELECT day, COUNT(*) AS versions, SUM(position = 1) AS firstChapters
+    FROM versions GROUP BY day ORDER BY day
+  `).all() as ProjectActivity['drafts']
+  const models = database.prepare(`
+    SELECT date(created_at, 'localtime') AS day, model_id AS modelId, COALESCE(NULLIF(TRIM(model_name), ''), model_id) AS name,
+           COUNT(*) AS calls, COUNT(*) FILTER (WHERE success = 1) AS succeeded,
+           COUNT(*) FILTER (WHERE success = 0 AND error_message IN ('cancelled', 'finish:cancelled')) AS cancelled,
+           COUNT(total_tokens) AS reported, COALESCE(SUM(total_tokens), 0) AS tokens
+    FROM llm_calls WHERE julianday(created_at) IS NOT NULL
+    GROUP BY day, modelId, name ORDER BY day, MAX(id)
+  `).all() as ProjectActivity['models']
+  const final = new Set(finalized)
+  const language = database.prepare("SELECT writing_language FROM project_core WHERE id='main'").pluck().get()
+  return { writingLanguage: resolveWritingLanguage(language), drafts, models, unfinalizedChapters: drafted.filter(chapter => !final.has(chapter)) }
+}
+
 function aggregateProject(
   database: BetterSqlite3.Database,
   projectId: string,
   includeExcerpt: boolean,
   physicalRevision = '',
+  includeActivity = false,
 ): ReadyProjectOverview {
   const core = database.prepare(`
     SELECT project_name AS projectName, genre, sub_genre AS subGenre,
@@ -305,6 +332,7 @@ function aggregateProject(
     setupReady,
     plannedChapters: Math.max(0, plannedChapters),
     ...(latestDraftBody ? { excerpt: tailExcerpt(latestDraftBody) } : {}),
+    ...(includeActivity ? { activity: readActivity(database, draftChapters, finalizedChapters) } : {}),
   })
 }
 
@@ -368,7 +396,7 @@ export function readPeekSnapshot(request: PeekSnapshotRequest): ProjectOverview 
       manifest: request.manifestFingerprint,
       files: before.map(file => [file.suffix, file.size, file.modified]),
     }))
-    return aggregateProject(opened, request.projectId, false, physicalRevision)
+    return aggregateProject(opened, request.projectId, false, physicalRevision, request.includeActivity)
   } finally {
     database?.close()
     fs.rmSync(attempt, { recursive: true, force: true })
@@ -422,7 +450,7 @@ export class ProjectPeekService {
     }
   }
 
-  async peek(capabilityId: string): Promise<ProjectOverview> {
+  async peek(capabilityId: string, includeActivity = false): Promise<ProjectOverview> {
     const capability = this.capabilities.get(capabilityId)
     if (!capability) return UNAVAILABLE
     try {
@@ -434,6 +462,7 @@ export class ProjectPeekService {
         manifestFingerprint: capability.manifestFingerprint,
         scratchRoot: this.scratchRoot,
         recognizedSchemas: getDesktopMigrationRegistry().recognizedSchemas,
+        ...(includeActivity ? { includeActivity } : {}),
       } }, this.worker)
       return this.matchesCapability(capability, readManifest(capability.rootPath)) ? overview : UNAVAILABLE
     } catch {
@@ -441,11 +470,11 @@ export class ProjectPeekService {
     }
   }
 
-  readCurrent(projectId: string, database: BetterSqlite3.Database): ProjectOverview {
+  readCurrent(projectId: string, database: BetterSqlite3.Database, includeActivity = false): ProjectOverview {
     try {
       if (!projectId) return UNAVAILABLE
       verifyOpenedSchema(database)
-      return aggregateProject(database, projectId, true)
+      return database.transaction(() => aggregateProject(database, projectId, !includeActivity, '', includeActivity))()
     } catch {
       return UNAVAILABLE
     }

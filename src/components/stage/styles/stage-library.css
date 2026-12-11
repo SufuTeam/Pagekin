@@ -216,6 +216,40 @@
   transform: translateY(-3px);
 }
 
+.stage-book-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.stage-book-art + .stage-book-figure {
+  position: relative;
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 2px var(--s-2);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+  opacity: 1;
+}
+
+.stage-setup-cover {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
+.stage-setup-cover img {
+  width: 36px;
+  height: 48px;
+  border-radius: var(--radius);
+  object-fit: cover;
+}
+
 /* 按下：从悬停的抬起落回大半，像把书按回书架 */
 .stage-book-cover:active {
   transform: translateY(-1px);

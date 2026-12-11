@@ -19,11 +19,12 @@ function matches(model: DiscoveredModel, query: string): boolean {
 }
 
 export function ModelNameField({
-  value, placeholder, candidates, refreshing, status, onInput, onSelect, onOpen, onRefresh,
+  value, placeholder, candidates, newestFirst, refreshing, status, onInput, onSelect, onOpen, onRefresh,
 }: {
   value: string
   placeholder: string
   candidates: readonly DiscoveredModel[]
+  newestFirst?: boolean
   refreshing: boolean
   status: { text: string, tone: 'muted' | 'error' } | null
   onInput: (value: string) => void
@@ -117,7 +118,12 @@ export function ModelNameField({
         else hide()
       }}
     >
-      <Label htmlFor={inputId}>{text('model（模型名称）', 'model', 'model（モデル名）')}</Label>
+      <div className="flex items-baseline justify-between gap-3">
+        <Label htmlFor={inputId}>{text('model（模型名称）', 'model', 'model（モデル名）')}</Label>
+        {listShown && newestFirst && candidates.length > 1 && <span className="text-xs text-[var(--ink-3)]">
+          {text('新模型优先', 'Newest first', '新しいモデルを優先')}
+        </span>}
+      </div>
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Input

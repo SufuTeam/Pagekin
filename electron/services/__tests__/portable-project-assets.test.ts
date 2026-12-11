@@ -50,6 +50,7 @@ describe('production portable project assets', () => {
     fs.writeFileSync(path.join(f.storage, 'prompts', '章节.json'), '{"提示":"保持雨夜"}')
     fs.writeFileSync(path.join(f.storage, 'skills', '作者', 'SKILL.md'), '保留作者语气。')
     fs.writeFileSync(path.join(f.storage, 'writing-skills.json'), '{"version":1}')
+    fs.writeFileSync(path.join(f.storage, 'book-cover.json'), JSON.stringify('data:image/jpeg;base64,/9j/AA=='))
     fs.writeFileSync(path.join(f.storage, 'partial_arch.json'), '{"候选":"未采用"}')
     fs.writeFileSync(path.join(f.storage, 'avatars', 'ignored', 'avatar.png'), 'avatar')
     await restorePortableKnowledgeSnapshot(f.storage, knowledge)
@@ -63,7 +64,7 @@ describe('production portable project assets', () => {
     })
 
     expect(snapshot.files.map(file => file.archivePath)).toEqual([
-      'partial_arch.json', 'prompts/章节.json', 'skills/作者/SKILL.md', 'writing-skills.json',
+      'book-cover.json', 'partial_arch.json', 'prompts/章节.json', 'skills/作者/SKILL.md', 'writing-skills.json',
       PORTABLE_KNOWLEDGE_SOURCE_PATH,
     ])
     expect(snapshot.files.some(file => file.archivePath.includes('avatar') || file.archivePath.includes('lancedb'))).toBe(false)

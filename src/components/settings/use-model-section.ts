@@ -4,6 +4,7 @@ import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-stor
 import { displayedErrorMessage } from '../../i18n/app-errors'
 import { useWorkflowStore } from '../../stores/workflow-store'
 import type { ModelProfile } from '../../shared/ipc-channels'
+import { isAcpProtocol } from '../../shared/acp-config'
 import { createModelProfileDraft } from '../../shared/model-profile-draft'
 import { randomUUID } from '../../utils/id'
 import { alertError } from '../ui/AlertDialog'
@@ -27,7 +28,15 @@ async function confirmSaveWhileGenerating(modelId: string, defaultModelId: strin
   })
 }
 
-export function useModelSection(purposes: ModelProfile['purposes']) {
+/**
+ * 一类模型（生成、ACP、向量或重排）的列表与编辑：按用途与协议过滤、新增草稿、保存（首个自动设为默认）、删除、设为默认。
+ * 设置页的「AI 模型」「ACP 代理」「检索模型」及其「重排模型」分区用它。
+ */
+export function useModelSection(
+  purposes: ModelProfile['purposes'],
+  options?: { protocolFilter?: 'all' | 'api' | 'acp' },
+) {
+  const protocolFilter = options?.protocolFilter ?? 'all'
   const models = useLLMStore(s => s.models)
   const defaultModelId = useLLMStore(s => s.defaultModelId)
   const defaultEmbeddingModelId = useLLMStore(s => s.defaultEmbeddingModelId)
@@ -50,6 +59,7 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
 
   const filtered = models.filter((m) =>
     m.purposes.some((p) => purposes.includes(p as ModelProfile['purposes'][number]))
+    && (protocolFilter === 'all' || (protocolFilter === 'acp' ? isAcpProtocol(m.protocol) : !isAcpProtocol(m.protocol)))
   )
   const isEmbeddingSection = purposes.includes('embedding')
   const [defaultId, setDefault] = purposes.includes('rerank') ? [defaultRerankModelId, setDefaultRerankModel] as const
@@ -73,7 +83,8 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     setSaving(true)
     try {
       if (!await saveModel(editingModel)) return
-      if (filtered.length === 0 && !await setDefault(editingModel.id)) return
+      const shouldSetDefault = protocolFilter === 'all' ? filtered.length === 0 : !defaultId
+      if (shouldSetDefault && !await setDefault(editingModel.id)) return
       setEditingModel(null)
     } catch (error) {
       const { text } = useLocaleStore.getState()
@@ -92,6 +103,7 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     setEditingModel,
     saving,
     add,
+    addDraft: (draft: ModelProfile) => startEditing(draft),
     edit: (model: ModelProfile) => startEditing({ ...model }),
     cancelEdit: () => setEditingModel(null),
     save,

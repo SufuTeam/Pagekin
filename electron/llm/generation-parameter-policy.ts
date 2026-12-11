@@ -2,6 +2,7 @@ import type { LLMRequest, ModelProfile } from '../../src/shared/ipc-channels'
 import type { TaskBudgetCapabilityConstraints } from '../../src/services/generation/task-budget-planner'
 import { resolveModelProfileBudgetCapabilities } from '../../src/shared/provider-presets'
 import { resolveReasoningPolicy } from '../../src/shared/reasoning-policy'
+import { modelTemperatureLimits } from '../../src/shared/model-temperature'
 import type {
   CreativeStrategy,
   GenerationReasoningStage,
@@ -18,44 +19,6 @@ export interface ResolvedGenerationParameters {
 type GenerationParameterRequest = Pick<LLMRequest, 'maxTokens' | 'responseFormat'> & {
   creativeStrategy?: CreativeStrategy
   reasoningStage?: GenerationReasoningStage
-}
-
-const OFFICIAL_KIMI_HOSTS = new Set(['api.moonshot.cn', 'api.moonshot.ai'])
-const KIMI_FIXED_TEMPERATURE_MODEL_PREFIXES = [
-  'kimi-k3',
-  'kimi-k2.7',
-  'kimi-k2.6',
-  'kimi-k2.5',
-]
-
-const CLAUDE_NO_SAMPLING_MODEL_PREFIXES = [
-  'claude-fable-5',
-  'claude-mythos',
-  'claude-opus-5',
-  'claude-sonnet-5',
-  'claude-haiku-5',
-  'claude-opus-4-8',
-  'claude-opus-4-7',
-]
-
-function hasModelFamilyPrefix(modelName: string, prefixes: readonly string[]): boolean {
-  const normalized = modelName.trim().toLowerCase()
-  return prefixes.some(prefix => normalized === prefix || normalized.startsWith(`${prefix}-`))
-}
-
-function isOfficialKimiHost(baseUrl: string): boolean {
-  try {
-    const endpoint = new URL(baseUrl)
-    return endpoint.protocol === 'https:'
-      && OFFICIAL_KIMI_HOSTS.has(endpoint.hostname.toLowerCase())
-  } catch {
-    return false
-  }
-}
-
-function validateKimiTemperature(temperature: number): void {
-  if (Number.isFinite(temperature) && temperature >= 0 && temperature <= 1) return
-  throw new Error('GENERATION_KIMI_TEMPERATURE_INVALID')
 }
 
 function positiveInteger(value: unknown): number | null {
@@ -86,15 +49,9 @@ export function resolveGenerationParameters(
   model: ModelProfile,
   request: GenerationParameterRequest,
 ): ResolvedGenerationParameters {
-  const isOfficialKimi = isOfficialKimiHost(model.baseUrl)
-  const usesFixedKimiTemperature = isOfficialKimi
-    && hasModelFamilyPrefix(model.modelName, KIMI_FIXED_TEMPERATURE_MODEL_PREFIXES)
-
-  const rejectsSampling = model.protocol === 'anthropic'
-    && hasModelFamilyPrefix(model.modelName, CLAUDE_NO_SAMPLING_MODEL_PREFIXES)
-
-  if (isOfficialKimi && !usesFixedKimiTemperature) {
-    validateKimiTemperature(model.temperature)
+  const temperature = modelTemperatureLimits(model)
+  if (temperature.validate && !(Number.isFinite(model.temperature) && model.temperature >= 0 && model.temperature <= temperature.max)) {
+    throw new Error('GENERATION_KIMI_TEMPERATURE_INVALID')
   }
 
   const reasoningResolution = resolveReasoningPolicy({
@@ -105,8 +62,8 @@ export function resolveGenerationParameters(
   const limits = resolveGenerationCapabilityConstraints(model)
 
   return {
-    temperature: usesFixedKimiTemperature || rejectsSampling ? undefined
-      : model.protocol === 'anthropic' ? Math.min(model.temperature, 1) : model.temperature,
+    temperature: temperature.fixed ? undefined
+      : model.protocol === 'anthropic' ? Math.min(model.temperature, temperature.max) : model.temperature,
     maxTokens: Math.min(request.maxTokens ?? Infinity, limits.userMaxOutputTokens ?? Infinity,
       limits.modelMaxOutputTokens ?? Infinity),
     ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),

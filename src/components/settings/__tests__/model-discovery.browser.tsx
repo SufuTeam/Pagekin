@@ -78,6 +78,19 @@ const AUTO_DISCOVERY_WAIT_MS = 800
 const DEEPSEEK_MODELS = ['deepseek-v4-flash', 'deepseek-v4-pro']
 const OLLAMA_MODELS = ['qwen2.5', 'llama3.3', 'llama3.2']
 
+const windowSlider = () => page.getByRole('slider', { name: '上下文窗口', exact: true }).element() as HTMLInputElement
+const windowTokens = () => windowSlider().getAttribute('aria-valuetext')?.replace(/[^\d]/g, '')
+const resetWindow = () => page.getByRole('button', { name: '恢复自动', exact: true }).click()
+async function chooseWindow(tokens: number) {
+  const slider = windowSlider()
+  slider.focus()
+  await userEvent.keyboard('{Home}')
+  for (let index = 0; index < Number(slider.max) && Number(windowTokens()) < tokens; index++) {
+    await userEvent.keyboard('{ArrowRight}')
+  }
+  expect(windowTokens()).toBe(String(tokens))
+}
+
 async function openSuggestions(locale: Locale = 'zh-CN') {
   if (modelNameInput().getAttribute('aria-expanded') === 'true') {
     await act(async () => {
@@ -191,7 +204,7 @@ describe('model discovery settings flow', () => {
       await page.getByRole('button', { name: '高级设置', exact: true }).click()
     })
     expect(container?.querySelector('[data-reasoning-wire]')?.textContent).toBe('enable_thinking=true; thinking_budget=4096')
-    await act(async () => { await page.getByLabelText('模型推理覆盖').selectOptions('off') })
+    await act(async () => { await page.getByLabelText('思考强度').selectOptions('off') })
     expect(container?.querySelector('[data-reasoning-wire]')?.textContent).toBe('enable_thinking=false')
   })
 
@@ -210,8 +223,8 @@ describe('model discovery settings flow', () => {
     await vi.waitFor(() => expect(suggestionValues()).toContain(value))
     await chooseSuggestion(value)
     await act(async () => {
-      await expect.element(page.getByLabelText('上下文窗口', { exact: true })).toHaveValue(context)
-      await page.getByLabelText('上下文窗口', { exact: true }).fill('32000')
+      expect(windowTokens()).toBe(String(context))
+      await chooseWindow(32_768)
       await page.getByRole('button', { name: '高级设置', exact: true }).click()
       await page.getByLabelText('最大输出 Tokens', { exact: true }).fill('1024')
       await page.getByRole('button', { name: '获取模型列表', exact: true }).click()
@@ -220,7 +233,7 @@ describe('model discovery settings flow', () => {
     await expect.element(page.getByLabelText('最大输出 Tokens', { exact: true })).toHaveValue(1024)
     await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
     expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ modelName: value, maxTokens: 1024,
-      capabilities: expect.objectContaining({ contextWindowTokens: 32000, maxOutputTokens: output, reasoning: true }),
+      capabilities: expect.objectContaining({ contextWindowTokens: 32_768, maxOutputTokens: output, reasoning: true }),
       capabilitySources: expect.objectContaining({ contextWindowTokens: 'manual', maxOutputTokens: declared ? 'endpoint' : 'preset' }) }))
     const saved = saveModel.mock.calls[0][0] as unknown as ModelProfile
     await act(async () => { useLLMStore.setState({ models: [JSON.parse(JSON.stringify(saved))] }) })
@@ -230,9 +243,7 @@ describe('model discovery settings flow', () => {
   })
 
   describe('上下文窗口来源标签', () => {
-    const windowInput = (locale: Locale = 'zh-CN') => page.getByLabelText(locale === 'zh-CN' ? '上下文窗口' : 'Context Window', { exact: true })
     const sourceTag = () => container?.querySelector('[data-context-window-source]')?.textContent
-    const windowElement = () => windowInput().element() as HTMLInputElement
     const openEditor = (locale: Locale = 'zh-CN') => act(async () => { await page.getByRole('button', { name: locale === 'zh-CN' ? /^编辑「/ : /^Edit “/ }).click() })
     const stored = (tokens: number, source: 'manual' | 'endpoint' | 'preset'): Partial<ModelProfile> => ({
       capabilities: { contextWindowTokens: tokens, maxOutputTokens: 4096, reasoning: false, structuredOutput: false, usage: false },
@@ -278,8 +289,7 @@ describe('model discovery settings flow', () => {
       await openSuggestions()
       await vi.waitFor(() => expect(suggestionValues()).toContain('gemma-3'))
       await chooseSuggestion('gemma-3')
-      expect(windowElement().value).toBe('')
-      expect(windowElement().placeholder).toBe('4096')
+      expect(windowTokens()).toBe('4096')
       expect(sourceTag()).toBe('默认值')
       expect(container?.querySelector('[role="alert"]')).toBeNull()
       await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
@@ -293,15 +303,14 @@ describe('model discovery settings flow', () => {
       await openSuggestions()
       await vi.waitFor(() => expect(suggestionValues()).toContain('gemma-3'))
       await chooseSuggestion('gemma-3')
-      await vi.waitFor(() => expect(windowElement().value).toBe('8192'))
+      await vi.waitFor(() => expect(windowTokens()).toBe('8192'))
       expect(sourceTag()).toBe('来自服务商')
     })
 
-    it('没有窗口的模型留空，占位显示生效的默认数；Ollama 显示 4096', async () => {
+    it('没有窗口资料时，滑块显示生效的默认值', async () => {
       await renderSettings(savedProfile(), listed('manual-model'))
       await openEditor()
-      expect(windowElement().value).toBe('')
-      expect(windowElement().placeholder).toBe('32768')
+      expect(windowTokens()).toBe('32768')
     })
 
     it('Ollama 默认 4096，选中后读到运行值写入并标来自服务商', async () => {
@@ -310,11 +319,11 @@ describe('model discovery settings flow', () => {
       await renderSettings(model, listed('qwen2.5'))
       useLLMStore.setState({ discoverLocalContextWindow })
       await openEditor()
-      expect(windowElement().placeholder).toBe('4096')
+      expect(windowTokens()).toBe('4096')
       await openSuggestions()
       await vi.waitFor(() => expect(suggestionValues()).toContain('qwen2.5'))
       await chooseSuggestion('qwen2.5')
-      await vi.waitFor(() => expect(windowElement().value).toBe('8192'))
+      await vi.waitFor(() => expect(windowTokens()).toBe('8192'))
       expect(sourceTag()).toBe('来自服务商')
       expect(discoverLocalContextWindow).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'http://localhost:11434/v1', modelName: 'qwen2.5' }))
     })
@@ -340,8 +349,8 @@ describe('model discovery settings flow', () => {
         capabilitySources: { contextWindowTokens: 'manual' } }), listed('gemma-3'))
       useLLMStore.setState({ discoverLocalContextWindow: vi.fn(async () => 16_384) })
       await openEditor()
-      await act(async () => { await windowInput().fill('') })
-      await vi.waitFor(() => expect(windowElement().value).toBe('16384'))
+      await act(async () => { await resetWindow() })
+      await vi.waitFor(() => expect(windowTokens()).toBe('16384'))
       await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
       expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 8192 }))
     })
@@ -355,7 +364,7 @@ describe('model discovery settings flow', () => {
       expect(discoverLocalContextWindow).not.toHaveBeenCalled()
       await typeInto(modelNameInput(), 'typed')
       await typeInto(modelNameInput(), 'typed-model')
-      await vi.waitFor(() => expect(windowElement().value).toBe('8192'))
+      await vi.waitFor(() => expect(windowTokens()).toBe('8192'))
       expect(sourceTag()).toBe('来自服务商')
       expect(discoverLocalContextWindow).toHaveBeenCalledTimes(1)
       expect(discoverLocalContextWindow).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'http://127.0.0.1:1234/v1', modelName: 'typed-model' }))
@@ -367,7 +376,7 @@ describe('model discovery settings flow', () => {
       useLLMStore.setState({ discoverLocalContextWindow })
       await openEditor()
       await typeInto(baseUrlInput('http://127.0.0.1:1234/v1'), 'http://127.0.0.1:5678/v1')
-      await vi.waitFor(() => expect(windowElement().value).toBe('8192'))
+      await vi.waitFor(() => expect(windowTokens()).toBe('8192'))
       expect(discoverLocalContextWindow).toHaveBeenCalledTimes(1)
       expect(discoverLocalContextWindow).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'http://127.0.0.1:5678/v1', modelName: 'same-name' }))
     })
@@ -378,14 +387,14 @@ describe('model discovery settings flow', () => {
       await renderSettings(savedProfile({ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', modelName: 'gemma-3', ...stored(1_000, 'manual') }), listed())
       useLLMStore.setState({ discoverLocalContextWindow })
       await openEditor()
-      await act(async () => { await windowInput().fill('') })
+      await act(async () => { await resetWindow() })
       await vi.waitFor(() => expect(responses).toHaveLength(1))
-      await act(async () => { await windowInput().fill('2000') })
-      await act(async () => { await windowInput().fill('') })
+      await act(async () => { await chooseWindow(2_048) })
+      await act(async () => { await resetWindow() })
       await vi.waitFor(() => expect(responses).toHaveLength(2))
       await act(async () => { responses[1](16_384) })
       await act(async () => { responses[0](9_999) })
-      expect(windowElement().value).toBe('16384')
+      expect(windowTokens()).toBe('16384')
     })
 
     describe('窗口取值矩阵', () => {
@@ -405,16 +414,16 @@ describe('model discovery settings flow', () => {
         ['local', 'select', 'none', undefined, 8_192, '8192', '来自服务商'],
         ['local', 'select', 'none', 64_000, 8_192, '8192', '来自服务商'],
         ['local', 'select', 'none', 64_000, null, '64000', '来自服务商'],
-        ['local', 'select', 'none', undefined, null, '', '默认值'],
+        ['local', 'select', 'none', undefined, null, '4096', '默认值'],
         ['local', 'select', 'manual', undefined, 8_192, '1000', '你填的'],
         ['local', 'select', 'empty-manual', undefined, 8_192, '8192', '来自服务商'],
-        ['local', 'select', 'endpoint', undefined, null, '', '默认值'],
+        ['local', 'select', 'endpoint', undefined, null, '4096', '默认值'],
         ['local', 'type', 'none', undefined, 8_192, '8192', '来自服务商'],
         ['local', 'type', 'manual-other-model', undefined, 8_192, '8192', '来自服务商'],
         ['local', 'reopen', 'endpoint', undefined, 8_192, '32768', '来自服务商'],
         ['local', 'reopen', 'manual', undefined, 8_192, '1000', '你填的'],
         ['cloud', 'select', 'none', 128_000, null, '128000', '来自服务商'],
-        ['cloud', 'select', 'none', undefined, null, '', '默认值'],
+        ['cloud', 'select', 'none', undefined, null, '32768', '默认值'],
         ['cloud', 'select', 'manual', 128_000, null, '1000', '你填的'],
         ['cloud', 'type', 'none', 128_000, null, '128000', '来自服务商'],
         ['cloud', 'type-list-open', 'none', 128_000, null, '128000', '来自服务商'],
@@ -434,7 +443,7 @@ describe('model discovery settings flow', () => {
         if (how === 'select') await chooseSuggestion('target')
         if (how === 'type' || how === 'type-list-open') await typeInto(modelNameInput(), 'target')
         await act(async () => { await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS)) })
-        expect(windowElement().value).toBe(value)
+        expect(windowTokens()).toBe(value)
         expect(sourceTag()).toBe(tag)
         if (how === 'reopen') {
           expect(discoverLocalContextWindow).not.toHaveBeenCalled()
@@ -443,10 +452,10 @@ describe('model discovery settings flow', () => {
       })
     })
 
-    it('窗口填负数按清空处理，不存成手填', async () => {
+    it('恢复自动后清除旧的手动值', async () => {
       const { saveModel } = await renderSettings(savedProfile({ ...stored(1_000, 'manual') }), listed('manual-model'))
       await openEditor()
-      await act(async () => { await windowInput().fill('-5') })
+      await act(async () => { await resetWindow() })
       expect(sourceTag()).toBe('默认值')
       await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
       expect(saveModel.mock.calls[0][0].capabilities?.contextWindowTokens ?? null).toBeNull()
@@ -478,11 +487,11 @@ describe('model discovery settings flow', () => {
         ['local', 'url list runtime', 64_000, 8_192, '8192', '来自服务商', 1, 1],
         ['local', 'url runtime list', 64_000, null, '64000', '来自服务商', 1, 1],
         ['local', 'url list runtime', 64_000, null, '64000', '来自服务商', 1, 1],
-        ['local', 'url runtime list', undefined, null, '', '默认值', 1, 1],
+        ['local', 'url runtime list', undefined, null, '4096', '默认值', 1, 1],
         ['local', 'url list runtime', undefined, 8_192, '8192', '来自服务商', 1, 1],
-        ['local', 'url manual runtime list', 64_000, 8_192, '20000', '你填的', 1, 1],
-        ['local', 'url runtime manual list', 64_000, null, '20000', '你填的', 1, 1],
-        ['local', 'url list manual runtime', 64_000, 8_192, '20000', '你填的', 1, 1],
+        ['local', 'url manual runtime list', 64_000, 8_192, '4096', '你填的', 1, 1],
+        ['local', 'url runtime manual list', 64_000, null, '4096', '你填的', 1, 1],
+        ['local', 'url list manual runtime', 64_000, 8_192, '4096', '你填的', 1, 1],
         ['local', 'url runtime list manual clear runtime', 64_000, 8_192, '8192', '来自服务商', 2, 1],
         ['local', 'url runtime list manual clear runtime', 64_000, null, '64000', '来自服务商', 2, 1],
         ['local', 'open list manual clear runtime', 64_000, 8_192, '8192', '来自服务商', 1, 1],
@@ -490,38 +499,38 @@ describe('model discovery settings flow', () => {
         ['local', 'open list select runtime', 64_000, 8_192, '8192', '来自服务商', 1, 1],
         ['local', 'open list select runtime', 64_000, null, '64000', '来自服务商', 1, 1],
         ['local', 'open list select runtime manual clear runtime', 64_000, 8_192, '8192', '来自服务商', 2, 1],
-        ['local', 'open list manual clear manual runtime', 64_000, 8_192, '20000', '你填的', 1, 1],
+        ['local', 'open list manual clear manual runtime', 64_000, 8_192, '4096', '你填的', 1, 1],
         ['local', 'url await-runtime await-list url2 await-runtime-2 await-list-2 runtime runtime-stale list list-stale', 64_000, 8_192, '8192', '来自服务商', 2, 2],
         ['local', 'url await-runtime await-list url2 runtime-stale list-stale runtime list', 64_000, 8_192, '8192', '来自服务商', 2, 2],
         ['local', 'url await-runtime await-list url2 list-stale runtime-stale runtime list', 64_000, null, '64000', '来自服务商', 2, 2],
-        ['local', 'open list', 64_000, 8_192, '', '默认值', 0, 1],
+        ['local', 'open list', 64_000, 8_192, '4096', '默认值', 0, 1],
         ['local', 'url runtime list refresh list-failed', 64_000, null, '64000', '来自服务商', 1, 2],
         ['local', 'url runtime list refresh list-failed refresh idle list-failed', 64_000, null, '64000', '来自服务商', 1, 3],
-        ['local', 'url runtime list refresh list-without-target', 64_000, null, '', '默认值', 1, 2],
+        ['local', 'url runtime list refresh list-without-target', 64_000, null, '4096', '默认值', 1, 2],
         ['local', 'url list-failed runtime', 64_000, 8_192, '8192', '来自服务商', 1, 1],
         ['cloud-unfilled', 'name key list', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud-unfilled', 'key name list', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud-unfilled', 'key name await-list idle list', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud-unfilled', 'key list name', 128_000, null, '128000', '来自服务商', 0, 1],
-        ['cloud-unfilled', 'name key list', undefined, null, '', '默认值', 0, 1],
-        ['cloud-unfilled', 'name manual key list', 128_000, null, '20000', '你填的', 0, 1],
-        ['cloud-unfilled', 'name key manual list', 128_000, null, '20000', '你填的', 0, 1],
+        ['cloud-unfilled', 'name key list', undefined, null, '32768', '默认值', 0, 1],
+        ['cloud-unfilled', 'name manual key list', 128_000, null, '4096', '你填的', 0, 1],
+        ['cloud-unfilled', 'name key manual list', 128_000, null, '4096', '你填的', 0, 1],
         ['cloud-unfilled', 'name key list manual clear', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud-unfilled', 'name key list name2 name', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud-unfilled', 'name key await-list key2 await-list-2 list list-stale', 128_000, null, '128000', '来自服务商', 0, 2],
         ['cloud-unfilled', 'name key await-list key2 list-stale list', 128_000, null, '128000', '来自服务商', 0, 2],
         ['cloud', 'url list', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud', 'key2 list', 128_000, null, '128000', '来自服务商', 0, 1],
-        ['cloud', 'open list', 128_000, null, '', '默认值', 0, 1],
+        ['cloud', 'open list', 128_000, null, '32768', '默认值', 0, 1],
         ['cloud', 'open list select', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud', 'open list manual clear', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud', 'url list refresh list-failed', 128_000, null, '128000', '来自服务商', 0, 2],
         ['cloud', 'url list refresh idle list-failed', 128_000, null, '128000', '来自服务商', 0, 2],
-        ['cloud', 'url list refresh list-without-target', 128_000, null, '', '默认值', 0, 2],
+        ['cloud', 'url list refresh list-without-target', 128_000, null, '32768', '默认值', 0, 2],
         ['cloud-manual', 'key2 list', 128_000, null, '1000', '你填的', 0, 1],
         ['cloud-manual', 'clear list', 128_000, null, '128000', '来自服务商', 0, 1],
         ['cloud-manual', 'clear list open list-lower select refresh list-without-window', 128_000, null, '64000', '来自服务商', 0, 3],
-        ['cloud-manual', 'clear await-list manual list', 128_000, null, '20000', '你填的', 0, 1],
+        ['cloud-manual', 'clear await-list manual list', 128_000, null, '4096', '你填的', 0, 1],
         ['cloud-manual', 'clear await-list key2 await-list-2 list list-stale', 128_000, null, '128000', '来自服务商', 0, 2],
         ['cloud-renamed', 'open list-failed name await-list refresh await-list-2 list-lower list-late manual clear', 128_000, null, '64000', '来自服务商', 0, 3],
         ['cloud-renamed', 'open list-failed name await-list refresh await-list-2 list-late list-lower manual clear', 128_000, null, '64000', '来自服务商', 0, 3],
@@ -568,14 +577,14 @@ describe('model discovery settings flow', () => {
           key2: () => typeInto(apiKeyInput(), 'key-2'),
           name: () => typeInto(modelNameInput(), 'target'),
           name2: () => typeInto(modelNameInput(), 'unlisted'),
-          manual: () => act(async () => { await windowInput().fill('20000') }),
-          clear: () => act(async () => { await windowInput().fill('') }),
+          manual: () => act(async () => { await chooseWindow(4_096) }),
+          clear: () => act(async () => { await resetWindow() }),
           idle: () => act(async () => { await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS)) }),
         }
         for (const step of steps.split(' ')) await actions[step]()
         await act(async () => { await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS)) })
 
-        expect(windowElement().value).toBe(value)
+        expect(windowTokens()).toBe(value)
         expect(sourceTag()).toBe(tag)
         expect(discoverLocalContextWindow).toHaveBeenCalledTimes(runtimeReads)
         expect(discoverModels).toHaveBeenCalledTimes(listReads)
@@ -629,11 +638,11 @@ describe('model discovery settings flow', () => {
       await openSuggestions()
       await vi.waitFor(() => expect(suggestionValues()).toContain('gemma-3'))
       await chooseSuggestion('gemma-3')
-      await vi.waitFor(() => expect(windowElement().value).toBe('8192'))
-      await act(async () => { await windowInput().fill('20000') })
-      await act(async () => { await windowInput().fill('') })
+      await vi.waitFor(() => expect(windowTokens()).toBe('8192'))
+      await act(async () => { await chooseWindow(4_096) })
+      await act(async () => { await resetWindow() })
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
-      expect(windowElement().value).toBe('8192')
+      expect(windowTokens()).toBe('8192')
       expect(sourceTag()).toBe('来自服务商')
       expect(discoverLocalContextWindow).toHaveBeenCalledTimes(2)
     })
@@ -647,7 +656,7 @@ describe('model discovery settings flow', () => {
       expect(discoverModels).not.toHaveBeenCalled()
       await typeInto(apiKeyInput(), 'late-key')
       await vi.waitFor(() => expect(statusText()).toContain('已从端点获取'), { timeout: 3_000 })
-      await vi.waitFor(() => expect(windowElement().value).toBe('128000'))
+      await vi.waitFor(() => expect(windowTokens()).toBe('128000'))
       expect(sourceTag()).toBe('来自服务商')
       expect(discoverModels).toHaveBeenCalledTimes(1)
     })
@@ -664,23 +673,28 @@ describe('model discovery settings flow', () => {
       await vi.waitFor(() => expect(discoverModels).toHaveBeenCalled())
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
       await act(async () => { respond({ success: true, models: [{ id: 'gateway', name: 'gateway', value: 'gateway', capabilities: { contextWindowTokens: 64_000 } }] }) })
-      await vi.waitFor(() => expect(windowElement().value).toBe('64000'))
+      await vi.waitFor(() => expect(windowTokens()).toBe('64000'))
       expect(sourceTag()).toBe('来自服务商')
     })
 
-    it.each<[string, string, string, number | null]>([
-      ['1.5', '', '默认值', null],
-      ['1e3', '1e3', '你填的', 1_000],
-      ['-5', '', '默认值', null],
-      ['', '', '默认值', null],
-    ])('手填 %j：窗口 %j，来源 %s，不写成 1', async (raw, value, tag, saved) => {
+    it('非标准旧值能原样显示、调低再选回并保存', async () => {
       const { saveModel } = await renderSettings(savedProfile({ ...stored(20_000, 'manual') }), listed('manual-model'))
       await openEditor()
-      await act(async () => { await windowInput().fill(raw) })
-      expect(windowElement().value).toBe(value)
-      expect(sourceTag()).toBe(tag)
+      expect(windowTokens()).toBe('20000')
+      await act(async () => { await chooseWindow(4_096); await chooseWindow(20_000) })
       await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
-      expect(saveModel.mock.calls[0][0].capabilities?.contextWindowTokens ?? null).toBe(saved)
+      expect(saveModel.mock.calls[0][0].capabilities?.contextWindowTokens).toBe(20_000)
+    })
+
+    it('小于常见最低档的窗口仍能调低，再恢复端点的确切值', async () => {
+      await renderSettings(savedProfile({ ...stored(512, 'endpoint') }), vi.fn(async () => ({
+        success: true as const, models: [{ ...endpointModels('manual-model')[0], capabilities: { contextWindowTokens: 512 } }],
+      })))
+      await openEditor()
+      await act(async () => { await chooseWindow(128) })
+      await act(async () => { await resetWindow() })
+      await vi.waitFor(() => expect(windowTokens()).toBe('512'))
+      expect(sourceTag()).toBe('来自服务商')
     })
 
     it('切换服务商后，窗口取值不把旧 Key 发给新端点', async () => {
@@ -688,7 +702,7 @@ describe('model discovery settings flow', () => {
       const model = savedProfile({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', modelName: 'gateway', ...stored(20_000, 'manual') })
       await renderSettings(model, discoverModels)
       await openEditor()
-      await act(async () => { await windowInput().fill('') })
+      await act(async () => { await resetWindow() })
       await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(1))
       expect(discoverModels.mock.calls[0][0]).toMatchObject({ baseUrl: 'https://api.deepseek.com', apiKey: model.apiKey })
 
@@ -710,16 +724,16 @@ describe('model discovery settings flow', () => {
       await renderSettings(model, discoverModels)
       await openEditor()
       expect(discoverModels).not.toHaveBeenCalled()
-      await act(async () => { await windowInput().fill('') })
-      await vi.waitFor(() => expect(windowElement().value).toBe('128000'))
+      await act(async () => { await resetWindow() })
+      await vi.waitFor(() => expect(windowTokens()).toBe('128000'))
       expect(sourceTag()).toBe('来自服务商')
       expect(discoverModels).toHaveBeenCalledWith(discoveryRequest(model))
     })
 
-    it.each<['endpoint' | 'manual', string, string, string]>([
-      ['endpoint', '', '4096', '默认值'],
-      ['manual', '32768', '32768', '你填的'],
-    ])('重新选中已保存的本机模型读不到窗口：%s 的旧值变成 %j', async (source, value, placeholder, tag) => {
+    it.each<['endpoint' | 'manual', string, string]>([
+      ['endpoint', '4096', '默认值'],
+      ['manual', '32768', '你填的'],
+    ])('重新选中已保存的本机模型读不到窗口：%s 的旧值变成 %j', async (source, value, tag) => {
       await renderSettings(savedProfile({ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', modelName: 'gemma-3', ...stored(32_768, source) }), listed('gemma-3'))
       useLLMStore.setState({ discoverLocalContextWindow: vi.fn(async () => null) })
       await openEditor()
@@ -727,8 +741,7 @@ describe('model discovery settings flow', () => {
       await vi.waitFor(() => expect(suggestionValues()).toContain('gemma-3'))
       await chooseSuggestion('gemma-3')
       await vi.waitFor(() => expect(sourceTag()).toBe(tag))
-      expect(windowElement().value).toBe(value)
-      expect(windowElement().placeholder).toBe(placeholder)
+      expect(windowTokens()).toBe(value)
     })
 
     it('取回窗口期间换了 API Key，旧响应不写回', async () => {
@@ -736,20 +749,20 @@ describe('model discovery settings flow', () => {
       const discoverModels = vi.fn(() => new Promise<ModelDiscoveryResult>(resolve => { respond = resolve }))
       await renderSettings(savedProfile({ modelName: 'gateway', ...stored(20_000, 'manual') }), discoverModels)
       await openEditor()
-      await act(async () => { await windowInput().fill('') })
+      await act(async () => { await resetWindow() })
       await vi.waitFor(() => expect(discoverModels).toHaveBeenCalled())
       await typeInto(apiKeyInput(), 'replacement-credential')
       await act(async () => { respond({ success: true, models: [{ id: 'gateway', name: 'gateway', value: 'gateway', capabilities: { contextWindowTokens: 128_000 } }] }) })
-      expect(windowElement().value).toBe('')
+      expect(windowTokens()).toBe('32768')
       expect(sourceTag()).toBe('默认值')
     })
 
     it('重新取回窗口失败时静默用默认值', async () => {
       await renderSettings(savedProfile({ modelName: 'gateway', ...stored(20_000, 'manual') }), vi.fn(async () => { throw new Error('down') }))
       await openEditor()
-      await act(async () => { await windowInput().fill('') })
+      await act(async () => { await resetWindow() })
       await vi.waitFor(() => expect(sourceTag()).toBe('默认值'))
-      expect(windowElement().placeholder).toBe('32768')
+      expect(windowTokens()).toBe('32768')
       expect(container?.querySelector('[role="alert"]')).toBeNull()
     })
 
@@ -760,12 +773,12 @@ describe('model discovery settings flow', () => {
       await openSuggestions()
       await vi.waitFor(() => expect(suggestionValues()).toContain('gateway'))
       await chooseSuggestion('gateway')
-      expect(windowElement().value).toBe('128000')
+      expect(windowTokens()).toBe('128000')
       expect(sourceTag()).toBe('来自服务商')
-      await act(async () => { await windowInput().fill('20000') })
+      await act(async () => { await chooseWindow(4_096) })
       expect(sourceTag()).toBe('你填的')
-      await act(async () => { await windowInput().fill('') })
-      expect(windowElement().value).toBe('128000')
+      await act(async () => { await resetWindow() })
+      expect(windowTokens()).toBe('128000')
       expect(sourceTag()).toBe('来自服务商')
     })
   })
@@ -829,7 +842,7 @@ describe('model discovery settings flow', () => {
     await act(async () => {
       await page.getByLabelText('推理参数映射 JSON').fill(JSON.stringify(mapping))
       await page.getByRole('button', { name: '应用映射', exact: true }).click()
-      await page.getByLabelText('模型推理覆盖').selectOptions('xhigh')
+      await page.getByLabelText('思考强度').selectOptions('xhigh')
     })
     expect(container?.textContent).toContain('reasoning_effort=Extra')
     await act(async () => {
@@ -841,11 +854,11 @@ describe('model discovery settings flow', () => {
     await act(async () => {
       await page.getByLabelText('推理参数映射 JSON').fill('')
       await page.getByRole('button', { name: '应用映射', exact: true }).click()
-      await page.getByLabelText('模型推理覆盖').selectOptions('off')
+      await page.getByLabelText('思考强度').selectOptions('auto')
     })
     expect(container?.textContent).toContain('未发送 / 供应商默认')
     await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
-    expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ reasoningMapping: undefined, reasoningOverride: 'off' }))
+    expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ reasoningMapping: undefined, reasoningOverride: 'auto' }))
   })
   it('does not discover when settings opens and refreshes explicitly with the current form configuration', async () => {
     const model = savedProfile()
@@ -1366,7 +1379,7 @@ describe('model discovery settings flow', () => {
     }
     await act(async () => {
       await page.getByRole('button', { name: '高级设置', exact: true }).click()
-      await page.getByLabelText('模型推理覆盖').selectOptions('off')
+      await page.getByLabelText('思考强度').selectOptions('off')
     })
     const settings = container?.querySelector('[data-model-reasoning-override-settings]')?.textContent ?? ''
     expect(settings).toContain('关闭 → 低')
@@ -1459,18 +1472,21 @@ describe('model discovery settings flow', () => {
     expect(statusText()).toBe('填写 base_url 和 API Key 后获取模型列表。')
   })
 
-  it('fetches once when a saved configuration first opens its list and shows the endpoint order', async () => {
+  it('fetches once and sorts by date, then by version within an undated model family', async () => {
     const model = savedProfile({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash' })
-    const discoverModels = listed('deepseek-chat-next', 'deepseek-v4-flash')
+    const models = endpointModels('dated-old', 'gemini-3.9-flash', 'gpt-5-2025-09-12', 'custom-alias', 'gemini-3.10-flash', 'dated-new', 'gpt-5.2')
+      .map(model => model.value === 'dated-new' ? { ...model, createdAt: Date.UTC(2026, 6, 1) }
+        : model.value === 'dated-old' ? { ...model, createdAt: Date.UTC(2024, 0, 1) } : model)
+    const discoverModels = vi.fn(async () => ({ success: true as const, models }))
     await renderSettings(model, discoverModels)
     await act(async () => { await page.getByRole('button', { name: /^编辑「/ }).click() })
     await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS))
     expect(discoverModels).not.toHaveBeenCalled()
 
     await openSuggestions()
-    await vi.waitFor(() => expect(suggestionValues()).toEqual(['deepseek-chat-next', 'deepseek-v4-flash']))
+    await vi.waitFor(() => expect(suggestionValues()).toEqual(['dated-new', 'gpt-5.2', 'gpt-5-2025-09-12', 'dated-old', 'gemini-3.10-flash', 'custom-alias', 'gemini-3.9-flash']))
     expect(discoverModels).toHaveBeenCalledWith(discoveryRequest(model))
-    await expect.element(page.getByText('已从端点获取 2 个模型。', { exact: true })).toBeVisible()
+    await expect.element(page.getByText('新模型优先', { exact: true })).toBeVisible()
 
     await openSuggestions()
     await openSuggestions()
@@ -1487,7 +1503,7 @@ describe('model discovery settings flow', () => {
     await openSuggestions()
     await vi.waitFor(() => expect(suggestionValues()).toEqual(['gpt-4.1']))
     await chooseSuggestion('gpt-4.1')
-    await expect.element(page.getByLabelText('上下文窗口', { exact: true })).toHaveValue(16_000)
+    expect(windowTokens()).toBe('16000')
     await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
     expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ modelName: 'gpt-4.1',
       capabilities: expect.objectContaining({ contextWindowTokens: 16_000, maxOutputTokens: 8_000 }) }))

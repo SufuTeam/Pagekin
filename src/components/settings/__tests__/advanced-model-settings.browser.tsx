@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 
 import type { Locale } from '../../../i18n/types'
 import type { ModelProfile } from '../../../shared/ipc-channels'
@@ -101,20 +101,23 @@ describe('advanced model settings', () => {
     const { saveModel } = await renderSettings()
     await clickEdit()
 
-    expect(document.querySelector('[aria-label="温度"]')).toBeNull()
+    await expect.element(page.getByRole('combobox', { name: '思考强度' })).toBeVisible()
+    expect(document.querySelector('[aria-label="写作创意（温度）"]')).toBeNull()
     expect(document.querySelector('[aria-label="最大输出 Tokens"]')).toBeNull()
     await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
 
-    const temperature = page.getByLabelText('温度')
+    const temperature = page.getByLabelText('写作创意（温度）')
     const maxOutputTokens = page.getByLabelText('最大输出 Tokens')
-    await expect.element(temperature).toHaveValue(0.35)
+    await expect.element(temperature).toHaveValue('0.35')
     await expect.element(maxOutputTokens).toHaveValue(6000)
     expect(document.querySelector('[data-reasoning-status="capped"]')?.textContent).toContain('最高 → 高')
 
     await act(async () => {
-      await temperature.fill('0.9')
+      (temperature.element() as HTMLInputElement).focus()
+      await userEvent.keyboard('{ArrowRight}')
+      await expect.element(temperature).toHaveValue('0.36')
       await maxOutputTokens.fill('7000')
-      await page.getByLabelText('模型推理覆盖').selectOptions('low')
+      await page.getByLabelText('思考强度').selectOptions('low')
       await page.getByRole('button', { name: '保存配置', exact: true }).click()
     })
     await vi.waitFor(() => expect(saveModel).toHaveBeenCalledTimes(1))
@@ -122,35 +125,35 @@ describe('advanced model settings', () => {
 
     await clickEdit()
     await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
-    await expect.element(page.getByLabelText('温度')).toHaveValue(0.9)
+    await expect.element(page.getByLabelText('写作创意（温度）')).toHaveValue('0.36')
     await expect.element(page.getByLabelText('最大输出 Tokens')).toHaveValue(7000)
     expect(container?.querySelector('[data-effective-output-limit="6000"]')).not.toBeNull()
-    await expect.element(page.getByLabelText('模型推理覆盖')).toHaveValue('low')
+    await expect.element(page.getByLabelText('思考强度')).toHaveValue('low')
 
     await act(async () => page.getByRole('button', { name: '恢复默认值', exact: true }).click())
-    await expect.element(page.getByLabelText('温度')).toHaveValue(0.7)
+    await expect.element(page.getByLabelText('写作创意（温度）')).toHaveValue('0.7')
     await expect.element(page.getByLabelText('最大输出 Tokens')).toHaveValue(8192)
     await expect.element(page.getByLabelText('模型输出容量')).toHaveValue(8192)
     expect(container?.querySelector('[data-effective-output-limit="8192"]')).not.toBeNull()
-    await expect.element(page.getByLabelText('模型推理覆盖')).toHaveValue('auto')
+    await expect.element(page.getByLabelText('思考强度')).toHaveValue('auto')
     await act(async () => page.getByRole('button', { name: '保存配置', exact: true }).click())
 
     await clickEdit()
     await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
-    await expect.element(page.getByLabelText('温度')).toHaveValue(0.7)
+    await expect.element(page.getByLabelText('写作创意（温度）')).toHaveValue('0.7')
     await expect.element(page.getByLabelText('最大输出 Tokens')).toHaveValue(8192)
-    await expect.element(page.getByLabelText('模型推理覆盖')).toHaveValue('auto')
+    await expect.element(page.getByLabelText('思考强度')).toHaveValue('auto')
   })
 
   it('exposes the advanced entry and effective reasoning state in English', async () => {
     await renderSettings('en-US')
     await clickEdit('Edit')
     await expect.element(page.getByRole('button', { name: 'Advanced settings', exact: true })).toBeVisible()
-    expect(document.querySelector('[aria-label="Temperature"]')).toBeNull()
+    expect(document.querySelector('[aria-label="Creativity (temperature)"]')).toBeNull()
     await act(async () => page.getByRole('button', { name: 'Advanced settings', exact: true }).click())
-    await expect.element(page.getByLabelText('Temperature')).toBeVisible()
+    await expect.element(page.getByLabelText('Creativity (temperature)')).toBeVisible()
     await expect.element(page.getByLabelText('Max output tokens')).toBeVisible()
-    await expect.element(page.getByLabelText('Model reasoning override')).toBeVisible()
+    await expect.element(page.getByLabelText('Thinking effort')).toBeVisible()
     await expect.element(page.getByLabelText('Effective reasoning effort')).toBeVisible()
     await expect.element(page.getByText(/Effective output allowance: 6,000\. /)).toBeVisible()
     await expect.element(page.getByText(/runs started by an older version may be capped at 32,768/)).toBeVisible()
@@ -172,7 +175,9 @@ describe('advanced model settings', () => {
     const { saveModel } = await renderSettings('en-US')
     await clickEdit('Edit')
     await act(async () => {
-      await page.getByLabelText('Context Window').fill('8192')
+      (page.getByRole('slider', { name: 'Context Window' }).element() as HTMLInputElement).focus()
+      await userEvent.keyboard('{Home}{ArrowRight}{ArrowRight}{ArrowRight}')
+      await expect.element(page.getByRole('slider', { name: 'Context Window' })).toHaveAttribute('aria-valuetext', '8,192 tokens')
       await page.getByRole('button', { name: 'Advanced settings', exact: true }).click()
       await page.getByLabelText('Max output tokens').fill('8192')
       await page.getByLabelText('Model output capacity').fill('8192')
@@ -193,7 +198,7 @@ describe('advanced model settings', () => {
       capabilities: { ...model().capabilities!, contextWindowTokens: 1_048_576 }, capabilitySources: { contextWindowTokens: 'endpoint' },
       learnedContextWindow: { tokens: 32_768, provider, protocol, baseUrl, modelName } }] }))
     await clickEdit()
-    await expect.element(page.getByLabelText('上下文窗口')).toHaveValue(32768)
+    await expect.element(page.getByLabelText('上下文窗口')).toHaveAttribute('aria-valuetext', '32,768 tokens')
     expect(container?.querySelector('[data-context-window-source="learned"]')).not.toBeNull()
   })
 })

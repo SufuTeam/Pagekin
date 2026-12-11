@@ -27,12 +27,13 @@ export default defineConfig({
         main: 'electron/main.ts',
         'portable-export-worker': 'electron/services/portable-export-worker.ts',
         'project-sqlite-worker': 'electron/services/project-sqlite-worker.ts',
+        'pagekin-mcp-server': 'electron/mcp/pagekin-mcp-server.ts',
       },
       vite: {
         build: {
           // 强制输出 CommonJS，保证 better-sqlite3 等 native 模块能正常加载
           rollupOptions: {
-            external: ['better-sqlite3', '@lancedb/lancedb', 'yauzl'],
+            external: ['better-sqlite3', '@lancedb/lancedb', 'yauzl', 'proper-lockfile'],
             output: {
               format: 'cjs'
             }

@@ -2,7 +2,7 @@ import { create } from 'zustand'
 
 export type SidebarView = 'home' | 'project'
 
-export type SettingsSection = 'appearance' | 'llm' | 'embedding' | 'stage-models' | 'proxy' | 'prompts' | 'skills' | 'backup' | 'about'
+export type SettingsSection = 'appearance' | 'llm' | 'acp' | 'mcp' | 'embedding' | 'stage-models' | 'proxy' | 'prompts' | 'skills' | 'backup' | 'about'
 
 export type ChapterWritePrefill = {
   title: string

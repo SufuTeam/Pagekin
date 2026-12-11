@@ -1,14 +1,14 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 import type { ModelProfile } from '../../shared/ipc-channels'
 import { projectSessionContextFromProject } from '../../shared/project-session-context'
 import { resolveReasoningPolicy } from '../../shared/reasoning-policy'
 import { MODEL_VALUE_SOURCE_LABELS, modelCapabilitySource } from '../../shared/model-profile-draft'
 import { resolveModelProfileReasoningMapping } from '../../shared/provider-presets'
-import { isReasoningMapping, reasoningAdapterFitsProtocol } from '../../shared/reasoning-types'
+import { REASONING_EFFORTS, isReasoningMapping, reasoningAdapterFitsProtocol } from '../../shared/reasoning-types'
+import type { LocalizedText } from '../../i18n/core'
 import type {
   CreativeStrategy,
-  EffectiveReasoningEffort,
   ReasoningEffort,
   ReasoningOverride,
   ReasoningResolutionStatus,
@@ -81,7 +81,63 @@ export function ProjectCreativeStrategySettings() {
   )
 }
 
-export function ModelReasoningOverrideSettings({
+function effortLabel(text: LocalizedText, value: ReasoningEffort | null): string {
+  if (value === null) return '—'
+  return {
+    off: text('关闭', 'Off', 'オフ'), low: text('低', 'Low', '低'),
+    medium: text('中', 'Medium', '中'), high: text('高', 'High', '高'),
+    xhigh: text('极高', 'Extra high', '非常に高い'), max: text('最高', 'Max', '最高'),
+  }[value]
+}
+
+type ModelThinkingProps = { model: ModelProfile, onModelChange: (model: ModelProfile) => void }
+
+export function ModelThinkingSetting({ model, onModelChange }: ModelThinkingProps) {
+  const text = useLocaleStore(s => s.text)
+  const id = useId()
+  const mapping = resolveModelProfileReasoningMapping(model)
+  const current = model.reasoningOverride ?? 'auto'
+  const switchOnly = mapping?.adapter === 'deepseek-v4-thinking'
+    && Object.values(mapping.providerValues).every(value => value === 'enabled' || value === 'disabled')
+  const options = REASONING_EFFORTS.filter(effort => mapping?.supportedEfforts.includes(effort)
+    || effort === 'off' && mapping?.adapter === 'gemini-thinking-level' || effort === current)
+  const canUseStandardEffort = !mapping && model.protocol === 'openai' && model.provider !== 'novelai' && model.modelName.trim() !== ''
+  return (
+    <div className="rounded-lg border border-[var(--color-border)] p-3">
+      <Label htmlFor={id} className="text-[var(--color-text)]">{text('思考强度', 'Thinking effort', '思考の強さ')}</Label>
+      <NativeSelect id={id} className="appearance-auto" value={current} disabled={!options.length} aria-describedby={`${id}-hint`}
+        onChange={event => onModelChange({ ...model, reasoningOverride: event.target.value as ReasoningOverride })}>
+        <option value="auto">{mapping ? text('自动（按创作阶段）', 'Automatic (by writing stage)', '自動（執筆段階に合わせる）')
+          : text('服务商默认', 'Provider default', '提供元の既定値')}</option>
+        {options.map(effort => <option key={effort} value={effort}>{effort === 'off' && mapping?.adapter === 'gemini-thinking-level'
+          ? text('最低思考', 'Minimum thinking', '最小限の思考')
+          : switchOnly && effort !== 'off' ? text('开启', 'On', 'オン') : effortLabel(text, effort)}</option>)}
+      </NativeSelect>
+      <p id={`${id}-hint`} className="mt-1 text-xs text-[var(--color-text-secondary)]">
+        {mapping
+          ? text('起草可选较低强度，梳理伏笔或检查情节漏洞可调高。思考越多，等待通常越久。',
+            'Use less thinking for drafts and more for planning or checking plot continuity. Higher effort usually takes longer.',
+            '下書きには低め、伏線や展開の矛盾の確認には高めが目安です。強くするほど通常は時間がかかります。')
+          : !model.modelName.trim() ? text('选择模型后显示可用的思考档位。', 'Choose a model to see its thinking options.', 'モデルを選ぶと利用可能な段階が表示されます。')
+          : text('当前按服务商默认方式思考。', 'This model currently uses the provider’s thinking defaults.', '現在は提供元の既定の思考設定を使います。')}
+      </p>
+      {canUseStandardEffort && <button type="button" className="mt-1 text-xs text-[var(--color-accent)] hover:underline"
+        onClick={() => onModelChange({ ...model, reasoningOverride: 'medium', reasoningMapping: {
+          adapter: 'openai-reasoning-effort', supportedEfforts: ['low', 'medium', 'high'],
+          providerValues: { low: 'low', medium: 'medium', high: 'high' },
+        } })}>
+        {text('接口支持 reasoning_effort？启用标准档位', 'Endpoint supports reasoning_effort? Enable standard levels',
+          'reasoning_effort 対応の接続先で標準の段階を有効にする')}
+      </button>}
+      {model.reasoningMapping && <button type="button" className="mt-1 text-xs text-[var(--color-accent)] hover:underline"
+        onClick={() => onModelChange({ ...model, reasoningOverride: 'auto', reasoningMapping: undefined })}>
+        {text('恢复自动匹配', 'Restore automatic matching', '自動判定に戻す')}
+      </button>}
+    </div>
+  )
+}
+
+export function ModelReasoningDetails({
   model,
   onModelChange,
 }: {
@@ -105,17 +161,6 @@ export function ModelReasoningOverrideSettings({
       setMappingDraft(null)
       setMappingError(false)
     } catch { setMappingError(true) }
-  }
-  const effortLabel = (value: ReasoningEffort | EffectiveReasoningEffort | null): string => {
-    if (value === null) return '—'
-    return {
-      off: text('关闭', 'Off', 'オフ'),
-      low: text('低', 'Low', '低'),
-      medium: text('中', 'Medium', '中'),
-      high: text('高', 'High', '高'),
-      xhigh: text('极高', 'XHigh', '極めて高い'),
-      max: text('最高', 'Max', '最高'),
-    }[value]
   }
   const drafting = resolveReasoningPolicy({ model, creativeStrategy, stage: 'drafting' })
   const planning = resolveReasoningPolicy({
@@ -141,10 +186,10 @@ export function ModelReasoningOverrideSettings({
     resolution: typeof drafting,
   ) => (
     <div className="flex items-center justify-between gap-3 text-xs" data-reasoning-status={resolution.status}>
-      <span className="text-[var(--ink-3)]">{label}</span>
-      <span className="text-right text-[var(--ink)]">
-        {effortLabel(resolution.requested)} → {effortLabel(resolution.effective)}
-        <span className="ml-1 text-[var(--ink-3)]">({statusLabel(resolution.status)})</span>
+      <span className="text-[var(--color-text-muted)]">{label}</span>
+      <span className="text-right text-[var(--color-text)]">
+        {effortLabel(text, resolution.requested)} → {effortLabel(text, resolution.effective)}
+        <span className="ml-1 text-[var(--color-text-muted)]">({statusLabel(resolution.status)})</span>
         {resolution.providerDirective && <span className="ml-1" data-reasoning-wire>
           {resolution.providerDirective.adapter === 'openai-thinking-budget'
             ? `enable_thinking=${resolution.providerDirective.thinkingBudget > 0}${resolution.providerDirective.thinkingBudget > 0 ? `; thinking_budget=${resolution.providerDirective.thinkingBudget}` : ''}`
@@ -162,41 +207,12 @@ export function ModelReasoningOverrideSettings({
 
   return (
     <div className="space-y-3" data-model-reasoning-override-settings>
-      <div>
-        <Label>{text('模型推理覆盖', 'Model reasoning override', 'モデルの推論設定を上書き')}</Label>
-        <NativeSelect className={SETTINGS_FIELD}
-          value={model.reasoningOverride ?? 'auto'}
-          onChange={event => onModelChange({
-            ...model,
-            reasoningOverride: event.target.value as ReasoningOverride,
-          })}
-          aria-label={text('模型推理覆盖', 'Model reasoning override', 'モデルの推論設定を上書き')}
-        >
-          <option value="auto">{text('自动（遵循项目与阶段）', 'Auto (project and stage)', '自動（プロジェクトと工程に従う）')}</option>
-          <option value="off">{text('关闭', 'Off', 'オフ')}</option>
-          <option value="low">{text('低', 'Low', '低')}</option>
-          <option value="medium">{text('中', 'Medium', '中')}</option>
-          <option value="high">{text('高', 'High', '高')}</option>
-          <option value="xhigh">{text('极高', 'XHigh', '極めて高い')}</option>
-          <option value="max">{text('最高', 'Max', '最高')}</option>
-        </NativeSelect>
-        <p className="mt-1 text-[0.7rem] text-[var(--ink-3)]">
-          {text(
-            '这是请求偏好，不是跨服务商的统一质量刻度；实际值取决于已验证的模型映射。',
-            'This is a request preference, not a universal quality scale; the effective value depends on a verified model mapping.',
-            'ここで指定するのは希望する推論強度で、プロバイダーに共通の品質尺度ではありません。実際の値はモデルごとに検証されたマッピングで決まります。',
-          )}
+      {mapping?.adapter === 'gemini-thinking-level' && (
+        <p className="mt-1 text-[0.7rem] text-[var(--color-text-muted)]">
+          {text('Gemini 3 无法完全关闭思考。「最低思考」会使用模型支持的最低一档。',
+            'Gemini 3 cannot turn thinking fully off. Minimum thinking uses the lowest level this model supports.', 'Gemini 3 で思考を完全に無効にはできません。「最小」を選ぶと対応する最低の強度を使います。')}
         </p>
-        {mapping?.adapter === 'gemini-thinking-level' && (
-          <p className="mt-1 text-[0.7rem] text-[var(--ink-3)]">
-            {text(
-              'Gemini 3 无法完全关闭思考。选「关闭」时发送该模型支持的最低一档。',
-              'Gemini 3 cannot turn thinking fully off. Off sends the lowest level this model supports.',
-              'Gemini 3 は思考を完全には無効にできません。「オフ」ではモデルが対応する最低レベルを送信します。',
-            )}
-          </p>
-        )}
-      </div>
+      )}
       <details>
         <summary className="text-xs cursor-pointer">{text('高级参数映射', 'Advanced parameter mapping', '詳細なパラメーターのマッピング')}</summary>
         <p className="text-xs">{text('仅按服务文档填写现有适配器映射；应用后再保存配置。清空恢复自动匹配。', 'Use documented adapter mappings. Apply, then save the profile. Clear to restore automatic matching.', 'サービスのドキュメントに従って既存アダプターのマッピングを入力し、適用してから設定を保存してください。空にすると自動判定に戻ります。')}</p>
@@ -238,7 +254,8 @@ export default function ReasoningPolicySettings(props: {
   return (
     <div className="space-y-3 rounded-lg border border-[var(--rule)] p-3" data-reasoning-policy-settings>
       <ProjectCreativeStrategySettings />
-      <ModelReasoningOverrideSettings {...props} />
+      <ModelThinkingSetting {...props} />
+      <ModelReasoningDetails {...props} />
     </div>
   )
 }

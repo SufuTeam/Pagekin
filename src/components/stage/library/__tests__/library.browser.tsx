@@ -119,6 +119,68 @@ afterEach(async () => {
 })
 
 describe('书房', () => {
+  it('右键给指定的未打开作品换封面，重新进入书房后仍可从更多菜单恢复', async () => {
+    openCurrent()
+    useProjectStore.setState({ recentProjects: [{ ...LIGHTHOUSE, projectId: 'lighthouse' }, { ...ISLAND, projectId: 'island' }] })
+    let saved: string | null = null
+    const original = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'project:read-book-cover') return args[1] === 'island' ? saved : null
+      if (channel === 'project:set-book-cover') {
+        expect(args.slice(0, 2)).toEqual([ISLAND.path, 'island'])
+        saved = args[2] as string | null
+        return undefined
+      }
+      return original(channel, ...args)
+    })
+    await mount()
+    const islandCover = () => button('预览《雾岛》')!
+    await act(async () => {
+      islandCover().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 1430, clientY: 890 }))
+    })
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu.getAttribute('aria-label')).toBe('《雾岛》更多操作')
+    expect(menu.getBoundingClientRect().right).toBeLessThanOrEqual(1440)
+    expect(menu.getBoundingClientRect().bottom).toBeLessThanOrEqual(900)
+    expect(useProjectStore.getState().openProject).not.toHaveBeenCalled()
+    expect(invoke.mock.calls.some(([channel]) => channel === 'project:peek-overview')).toBe(false)
+    const input = islandCover().closest('li')!.querySelector('input')!
+    const picker = vi.spyOn(input, 'click').mockImplementation(() => undefined)
+    await click(button('设置封面…'))
+    expect(picker).toHaveBeenCalledOnce()
+    const image = document.createElement('canvas')
+    const blob = await new Promise<Blob>(resolve => image.toBlob(value => resolve(value!)))
+    const selection = new DataTransfer()
+    selection.items.add(new File([blob], 'cover.png', { type: 'image/png' }))
+    await act(async () => {
+      input.files = selection.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      await vi.waitFor(() => expect(saved).toMatch(/^data:image\/jpeg;base64,/u))
+    })
+    expect(islandCover().querySelector('img')?.src).toBe(saved)
+    expect(button('预览《灯塔》')!.querySelector('img')).toBeNull()
+    await act(async () => root!.unmount())
+    host!.remove()
+    await mount()
+    expect(islandCover().querySelector('img')?.src).toBe(saved)
+    await click(await chooseFromBookMenu('雾岛', '恢复默认封面'))
+    expect(saved).toBeNull()
+    expect(islandCover().textContent).toContain('雾岛')
+    expect(useProjectStore.getState().currentProject?.id).toBe('lighthouse')
+  })
+
+  it('封面支持键盘菜单并在 Escape 后恢复封面焦点', async () => {
+    useProjectStore.setState({ recentProjects: [{ ...ISLAND, projectId: 'island' }] })
+    await mount()
+    const cover = button('预览《雾岛》')!
+    cover.focus()
+    await act(async () => { cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })) })
+    expect(document.activeElement).toBe(button('设置封面…'))
+    await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(cover)
+  })
+
   it('书架空着时唯一的主按钮是新建作品，没有模型时给出添加模型的入口', async () => {
     useLLMStore.setState({ loaded: true, defaultModelId: null })
     await mount()
